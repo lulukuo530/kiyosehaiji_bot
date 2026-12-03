@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+from kiyosehaiji.__main__ import modes
 from kiyosehaiji.report import PLAN_START, _stats, progress, run_report, suggestions, weekly
 from kiyosehaiji.runs import Run, merge, totals
 
@@ -80,3 +81,16 @@ def test_progress_shows_remaining_km_and_runs_against_last_week_plus_10_percent(
     assert "還差：8.0 km、2 次（平均每次約 4.0 km）" in text
     done = [run(i * 60, km=4) for i in range(3)]
     assert "本週目標已達成 ✅" in run_report(done[0], *progress([last_week, *done], LAST))
+
+
+def test_auto_adds_weekly_only_on_sunday_night():
+    sun_night, sun_morning, wed_night = (
+        datetime(2026, 12, 6, 22, tzinfo=UTC),
+        datetime(2026, 12, 6, 10, tzinfo=UTC),
+        datetime(2026, 12, 2, 22, tzinfo=UTC),
+    )
+    assert modes(["auto"], sun_night) == (True, True)
+    assert modes(["auto"], sun_morning) == (True, False)
+    assert modes(["auto"], wed_night) == (True, False)
+    assert modes(["run"], sun_night) == (True, False)
+    assert modes([], sun_night) == (False, True)

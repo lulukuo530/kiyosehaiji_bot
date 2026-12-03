@@ -7,7 +7,9 @@
 | 訊息 | 時間（Asia/Taipei） | 指令 |
 |---|---|---|
 | 單次跑步分析（過去 12 小時內結束的跑步） | 每天 10:00、22:00 | `python -m kiyosehaiji run` |
-| 本週總結與下週建議 | 每週日 19:00 | `python -m kiyosehaiji` |
+| 本週總結與下週建議 | 每週日 22:00（接在單次分析之後） | `python -m kiyosehaiji weekly` |
+
+排程只有一個（`kiyosehaiji-run`，args 為 `auto`），由程式判斷週日 22:00 之後才加發週總結，以節省 Cloud Scheduler 免費的 3 個額度。
 
 - Garmin 為主要資料來源，Strava 補漏並提供跑鞋累積里程（達 700 km 的 80% 才提醒）。
 - 週目標：上週跑量 +10%、至少 3 次；從 2026-12-07 起每 4 週一次降量週。

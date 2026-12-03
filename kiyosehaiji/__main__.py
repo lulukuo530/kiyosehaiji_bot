@@ -1,6 +1,7 @@
-"""python -m kiyosehaiji [weekly|run] [--hours=12] [--dry-run] [--now=YYYY-MM-DD[THH:MM]]
+"""python -m kiyosehaiji [auto|weekly|run] [--hours=12] [--dry-run] [--now=YYYY-MM-DD[THH:MM]]
 
-weekly：週日晚上的本週總結與下週建議。run：這次執行前 --hours 小時內結束的跑步各一則分析。
+run：這次執行前 --hours 小時內結束的跑步各一則分析。weekly：本週總結與下週建議（預設）。
+auto：排程用，一律做 run；週日 22:00 之後再加 weekly。
 """
 
 import logging
@@ -70,6 +71,13 @@ def run_messages(now: datetime, hours: int, only: str | None = None) -> list[str
     return [t + ("\n\n⚠️ 讀取失敗：" + "、".join(failed) if failed else "") for t in texts]
 
 
+def modes(args: list[str], now: datetime) -> tuple[bool, bool]:
+    """回傳 (要不要做 run, 要不要做 weekly)。"""
+    if "auto" in args:
+        return True, now.weekday() == 6 and now.hour >= 22
+    return "run" in args, "run" not in args
+
+
 def main() -> None:
     args = sys.argv[1:]
     flag = lambda name: next((a[len(name) + 3 :] for a in args if a.startswith(f"--{name}=")), None)
@@ -77,10 +85,10 @@ def main() -> None:
     if demo := flag("now"):
         now = datetime.fromisoformat(demo).replace(tzinfo=TZ)
     only = flag("source")  # 比對用：只用單一來源
-    if "run" in args:
-        texts = run_messages(now, int(flag("hours") or 12), only)
-    else:
-        texts = [weekly_message(now.date(), only)]
+    do_run, do_weekly = modes(args, now)
+    texts = run_messages(now, int(flag("hours") or 12), only) if do_run else []
+    if do_weekly:
+        texts.append(weekly_message(now.date(), only))  # 放最後，內容才含剛跑完的那次
     if not texts:
         print("沒有新的跑步")
     for text in texts:

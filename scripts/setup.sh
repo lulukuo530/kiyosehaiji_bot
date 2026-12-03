@@ -29,5 +29,5 @@ secret kiyosehaiji-telegram-bot-token "$TELEGRAM_BOT_TOKEN"
 secret kiyosehaiji-strava-client-secret "$STRAVA_CLIENT_SECRET"
 secret kiyosehaiji-strava-refresh-token "$STRAVA_REFRESH_TOKEN"
 
-schedule kiyosehaiji-run "0 10,22 * * *" '["run"]'    # 每天 10:00、22:00：過去 12 小時的跑步分析
-schedule kiyosehaiji-weekly "0 19 * * 0" '["weekly"]' # 週日 19:00：本週總結與下週建議
+# 每天 10:00、22:00：過去 12 小時的跑步分析；週日 22:00 另外附本週總結與下週建議（由程式判斷）
+schedule kiyosehaiji-run "0 10,22 * * *" '["auto"]'
