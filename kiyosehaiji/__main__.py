@@ -1,0 +1,94 @@
+"""python -m kiyosehaiji [weekly|run] [--hours=12] [--dry-run] [--now=YYYY-MM-DD[THH:MM]]
+
+weekly：週日晚上的本週總結與下週建議。run：這次執行前 --hours 小時內結束的跑步各一則分析。
+"""
+
+import logging
+import os
+import sys
+from datetime import date, datetime, time, timedelta
+
+from kiyosehaiji import garmin, report, strava, telegram
+from kiyosehaiji.runs import TZ, merge
+
+log = logging.getLogger(__name__)
+
+
+def _strava(env, start, end):
+    session = strava.make_session(
+        env["STRAVA_CLIENT_ID"], env["STRAVA_CLIENT_SECRET"], env["STRAVA_REFRESH_TOKEN"]
+    )
+    runs = strava.fetch_runs(session, start, end)
+    return runs, strava.fetch_shoes(session, runs)
+
+
+def collect(first: date, last: date, only: str | None):
+    """抓 first~last（含）的跑步；單一來源失敗不影響另一個。回傳 (runs, shoes, failed)。"""
+    env = os.environ
+    start = datetime.combine(first, time.min, TZ)
+    end = datetime.combine(last + timedelta(days=1), time.min, TZ)
+    sources = {
+        "Strava": lambda: _strava(env, start, end),
+        "Garmin": lambda: garmin.fetch_runs(
+            garmin.make_session(env["GARMIN_API_KEY"]), first, last
+        ),
+    }
+    results, failed = {}, []
+    for name, fetch in sources.items():
+        if only and name.lower() != only:
+            continue
+        try:
+            results[name] = fetch()
+        except Exception:
+            log.exception("%s 讀取失敗", name)
+            failed.append(name)
+    if not results:
+        raise RuntimeError("Strava、Garmin 都讀取失敗")
+    strava_runs, shoes = results.get("Strava", ([], []))
+    runs = merge(results.get("Garmin", []), strava_runs)
+    return [r for r in runs if start <= r.start < end], shoes, failed
+
+
+def weekly_message(today: date, only: str | None = None) -> str:
+    monday = today - timedelta(days=today.weekday())
+    runs, shoes, failed = collect(monday - timedelta(days=28), monday + timedelta(days=6), only)
+    text = report.weekly(runs, monday, today, shoes)
+    return text + ("\n\n⚠️ 讀取失敗：" + "、".join(failed) if failed else "")
+
+
+def run_messages(now: datetime, hours: int, only: str | None = None) -> list[str]:
+    today = now.date()
+    monday = today - timedelta(days=today.weekday())
+    runs, _, failed = collect(monday - timedelta(days=35), today, only)  # 目標要用上週結果算
+    since = now - timedelta(hours=hours)
+    week, p = report.progress(runs, monday)
+    texts = [
+        report.run_report(r, week, p)
+        for r in runs
+        if since <= r.start + timedelta(seconds=r.seconds) < now
+    ]
+    return [t + ("\n\n⚠️ 讀取失敗：" + "、".join(failed) if failed else "") for t in texts]
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    flag = lambda name: next((a[len(name) + 3 :] for a in args if a.startswith(f"--{name}=")), None)
+    now = datetime.now(TZ)
+    if demo := flag("now"):
+        now = datetime.fromisoformat(demo).replace(tzinfo=TZ)
+    only = flag("source")  # 比對用：只用單一來源
+    if "run" in args:
+        texts = run_messages(now, int(flag("hours") or 12), only)
+    else:
+        texts = [weekly_message(now.date(), only)]
+    if not texts:
+        print("沒有新的跑步")
+    for text in texts:
+        if "--dry-run" in args:
+            print(text, end="\n\n")
+        else:
+            telegram.send(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], text)
+
+
+if __name__ == "__main__":
+    main()

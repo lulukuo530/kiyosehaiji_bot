@@ -1,0 +1,82 @@
+from datetime import UTC, date, datetime, timedelta
+
+from kiyosehaiji.report import PLAN_START, _stats, progress, run_report, suggestions, weekly
+from kiyosehaiji.runs import Run, merge, totals
+
+T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)  # 週一 08:00 台北
+LAST = date(2026, 11, 30)  # 本週一
+TODAY = date(2026, 12, 6)  # 週日
+
+
+def run(minutes=0, km=5, sec=1800, hr=150.0, **kw):
+    return Run(T0 + timedelta(minutes=minutes), km * 1000, sec, hr, **kw)
+
+
+def test_merge_drops_duplicate_keeps_garmin_only():
+    garmin, strava = [run(0)], [run(2), run(600)]
+    assert merge(garmin, strava) == [garmin[0], strava[1]]
+
+
+def test_totals_weighted_hr_pace_and_hard_share():
+    t = totals(
+        [
+            run(km=5, sec=1500, hr=140, hard_seconds=300, load=100),
+            run(600, km=10, sec=3500, hr=160, hard_seconds=1500, load=50),
+        ]
+    )
+    assert (t.count, t.km, t.seconds, t.load, t.longest_km) == (2, 15, 5000, 150, 10)
+    assert round(t.heartrate) == 154 and round(t.pace) == 333
+    assert t.hard_share == 1800 / 5000
+
+
+def test_build_empty_week_still_shows_countdown():
+    text = weekly([], LAST, TODAY, [])
+    assert "沒有跑步紀錄" in text and "10k（04/10）剩 125 天" in text
+
+
+def test_build_flags_growth_hard_share_and_load():
+    prev = run(-7 * 24 * 60, km=5)
+    last = run(km=10, sec=3000, hard_seconds=2000, load=300)
+    older = [run(-i * 7 * 24 * 60, km=5, load=100) for i in range(2, 5)]
+    text = weekly([prev, last, *older], LAST, TODAY, [])
+    assert "+100% ⚠️" in text and "Zone 3 以上：67%（目標 ≤25%） ⚠️" in text
+    assert "訓練負荷：300，前 4 週平均的 3.0 倍 ⚠️" in text
+
+
+def test_shoes_only_shown_at_80_percent():
+    runs = [run(km=5)]
+    assert "👟" not in weekly(runs, LAST, TODAY, [("A", 559)])
+    assert "👟 A 已 560 km" in weekly(runs, LAST, TODAY, [("A", 560)])
+
+
+def test_easy_heartrate_only_counts_easy_runs():
+    t = totals(
+        [run(hr=130, label="AEROBIC_BASE"), run(600, hr=160, label="TEMPO"), run(900, hr=140)]
+    )
+    assert (t.easy_count, t.easy_heartrate) == (1, 130)
+    text = weekly([run(hr=130, label="AEROBIC_BASE")], LAST, TODAY, [])
+    assert "輕鬆跑 1 次：平均心率 130（目標 ≤135） ✅" in text
+
+
+def test_run_report_flags_easy_run_above_hr_target_and_low_cadence():
+    r = run(hr=147, label="AEROBIC_BASE", hard_seconds=1000, sec=1800, cadence=146, te=3.6)
+    text = run_report(r, *progress([r], LAST))
+    assert (
+        "Zone 3 以上：56%" in text and "高於輕鬆跑目標 135" in text and "步頻 146，往 155" in text
+    )
+    assert "有氧 3.6（有氧基礎）" in text
+
+
+def test_suggestions_cutback_week_every_fourth_plan_week():
+    ws = PLAN_START + timedelta(days=14)  # 第 3 週結束 -> 下週是第 4 週，降量
+    r = Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 10000, 3000, 140.0)
+    assert any("降量週" in s for s in suggestions(_stats([r], ws), ws))
+
+
+def test_progress_shows_remaining_km_and_runs_against_last_week_plus_10_percent():
+    last_week, today_run = run(-7 * 24 * 60, km=10), run(km=3)
+    text = run_report(today_run, *progress([last_week, today_run], LAST))
+    assert "本週進度：3.0 / 11 km｜1 / 3 次" in text
+    assert "還差：8.0 km、2 次（平均每次約 4.0 km）" in text
+    done = [run(i * 60, km=4) for i in range(3)]
+    assert "本週目標已達成 ✅" in run_report(done[0], *progress([last_week, *done], LAST))
