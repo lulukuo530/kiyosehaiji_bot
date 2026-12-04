@@ -24,6 +24,10 @@ class Run:
     label: str | None = None  # Garmin 訓練效果標籤
     max_hr: float | None = None
     te: float | None = None  # Garmin 有氧訓練效果
+    vosc_cm: float | None = None  # 垂直振幅
+    gct_ms: float | None = None  # 觸地時間
+    power: float | None = None  # 平均功率 W
+    vo2max: float | None = None  # 這次跑完後的 VO2max 估計
 
     @property
     def is_easy(self) -> bool:

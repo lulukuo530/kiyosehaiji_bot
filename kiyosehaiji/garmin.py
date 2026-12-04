@@ -51,6 +51,10 @@ def fetch_runs(session: requests.Session, start: date, end: date) -> list[Run]:
             label=a.get("trainingEffectLabel"),
             max_hr=a.get("maxHR"),
             te=a.get("aerobicTrainingEffect"),
+            vosc_cm=a.get("avgVerticalOscillation"),
+            gct_ms=a.get("avgGroundContactTime"),
+            power=a.get("avgPower"),
+            vo2max=a.get("vO2MaxValue"),
         )
         for a in resp.json()
         if a["activityType"]["typeKey"] in RUN_TYPES

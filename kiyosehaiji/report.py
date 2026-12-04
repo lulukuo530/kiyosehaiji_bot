@@ -224,6 +224,18 @@ def run_report(run: Run, week_to_date: Totals, p: Plan) -> str:
         lines.append(f"• 訓練效果：有氧 {run.te:.1f}（{label}）{load}")
     if form := _form(run.cadence, run.stride_m, run.vratio):
         lines.append("• " + form)
+    extra = [
+        f"{name} {value:{fmt}}{unit}"
+        for name, value, fmt, unit in (
+            ("觸地", run.gct_ms, ".0f", " ms"),
+            ("垂直振幅", run.vosc_cm, ".1f", " cm"),
+            ("功率", run.power, ".0f", " W"),
+            ("VO2max", run.vo2max, ".0f", ""),
+        )
+        if value
+    ]
+    if extra:
+        lines.append("• " + "｜".join(extra))
     lines += _progress_lines(week_to_date, p)
 
     tips = []

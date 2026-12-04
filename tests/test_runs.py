@@ -66,6 +66,13 @@ def test_run_report_flags_easy_run_above_hr_target_and_low_cadence():
         "Zone 3 以上：56%" in text and "高於輕鬆跑目標 135" in text and "步頻 146，往 155" in text
     )
     assert "有氧 3.6（有氧基礎）" in text
+    assert "觸地" not in text  # 沒資料就不顯示
+
+
+def test_run_report_shows_gct_oscillation_power_vo2max():
+    r = run(cadence=152, gct_ms=288.2, vosc_cm=8.97, power=172.0, vo2max=45.0)
+    text = run_report(r, *progress([r], LAST))
+    assert "• 觸地 288 ms｜垂直振幅 9.0 cm｜功率 172 W｜VO2max 45" in text
 
 
 def test_suggestions_cutback_week_every_fourth_plan_week():

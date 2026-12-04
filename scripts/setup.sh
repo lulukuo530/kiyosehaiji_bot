@@ -5,6 +5,7 @@
 set -euo pipefail
 
 PROJECT=bakugo-katsuki-666
+export CLOUDSDK_CORE_PROJECT=$PROJECT  # 不吃 gcloud 目前的 project 設定
 REGION=asia-east1
 SA=bakugo-katsuki@$PROJECT.iam.gserviceaccount.com
 JOB=kiyosehaiji

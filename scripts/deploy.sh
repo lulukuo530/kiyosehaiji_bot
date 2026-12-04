@@ -3,7 +3,8 @@
 # 第一次部署前先跑 scripts/setup.sh。排程不用重建。
 set -euo pipefail
 
-SA=bakugo-katsuki@bakugo-katsuki-666.iam.gserviceaccount.com
+export CLOUDSDK_CORE_PROJECT=bakugo-katsuki-666  # 不吃 gcloud 目前的 project 設定
+SA=bakugo-katsuki@$CLOUDSDK_CORE_PROJECT.iam.gserviceaccount.com
 
 gcloud run jobs deploy kiyosehaiji --source . --region asia-east1 --quiet \
   --service-account="$SA" \
