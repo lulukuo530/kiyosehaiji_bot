@@ -13,6 +13,7 @@ RUNS_TARGET = 3  # 每週至少幾次
 HARD_SHARE_GOAL = 0.25  # Zone 3 以上時間占比
 EASY_HR_TARGET = 135  # 輕鬆跑平均心率目標（前期；Zone 2 上限約 127）
 CADENCE_GOAL = 155  # 步頻低於此值提醒往 155–160 練
+STRIDE_DROP = 0.15  # 步頻上升但步幅縮超過此比例時提醒
 GROWTH_MAX = 0.10  # 週增幅警戒；不到 GROWTH_MIN_KM 的小量不警告
 GROWTH_MIN_KM = 2
 LOAD_MAX = 1.3  # 本週負荷 / 前 4 週平均
@@ -49,9 +50,43 @@ def _form(cadence, stride_m, vratio) -> str | None:
     return f"跑姿：步頻 {cadence:.0f}{stride}{vr}"
 
 
+def _vs(name, before, now, fmt, unit=""):
+    return f"{name} {before:{fmt}} → {now:{fmt}}{unit}" if before and now else None
+
+
+def _compare(run: Run, prev: Run) -> list[str]:
+    """這次跟上一次同類跑步比；缺資料的欄位略過。"""
+    pace = lambda r: r.seconds / r.meters * 1000
+    cad = _vs("步頻", prev.cadence, run.cadence, ".0f")
+    if cad and run.cadence != prev.cadence:
+        cad += f"（{run.cadence - prev.cadence:+.0f}）"
+    rows = [
+        [cad, _vs("步幅", prev.stride_m, run.stride_m, ".2f", " m")],
+        [
+            f"配速 {_pace(pace(prev))} → {_pace(pace(run))}",
+            _vs("心率", prev.heartrate, run.heartrate, ".0f"),
+        ],
+        [_vs("觸地", prev.gct_ms, run.gct_ms, ".0f", " ms")],
+    ]
+    kind = "上次輕鬆跑" if run.is_easy else "上次"
+    lines = ["• " + "｜".join(x for x in row if x) for row in rows if any(row)]
+    local = prev.start.astimezone(TZ)
+    return [f"📈 跟{kind}（{local:%m/%d}）比"] + lines
+
+
 def _week(runs: list[Run], start: date) -> Totals:
     end = start + timedelta(days=7)
     return totals([r for r in runs if start <= r.start.astimezone(TZ).date() < end])
+
+
+def _week_form(cur: Totals, prev: Totals) -> list[str]:
+    items = (
+        ("步頻", cur.cadence, prev.cadence, ".0f", ""),
+        ("步幅", cur.stride_m, prev.stride_m, ".2f", " m"),
+        ("垂直比", cur.vratio, prev.vratio, ".1f", "%"),
+        ("觸地", cur.gct_ms, prev.gct_ms, ".0f", " ms"),
+    )
+    return [f"{n} {v:{f}}{u}" + (f"（前週 {b:{f}}）" if b else "") for n, v, b, f, u in items if v]
 
 
 def _countdown(today: date) -> str | None:
@@ -167,7 +202,7 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
             growth = f"，{(cur.km - w.prev.km) / w.prev.km:+.0%}{' ⚠️' if w.growth_over else ''}"
         lines += [
             f"• 共 {cur.count} 次｜{cur.km:.1f} km｜{_duration(cur.seconds)}",
-            f"• 平均配速 {_pace(cur.pace)}｜平均心率 {hr}",
+            f"• 平均配速 {_pace(cur.pace)}{f'（前週 {_pace(w.prev.pace)}）' if w.prev.pace else ''}｜平均心率 {hr}",
             f"• 週跑量：{cur.km:.1f} km（前週 {w.prev.km:.1f}{growth}｜前 4 週平均 {w.base_km:.1f}）",
             f"• 最長一跑：{w.longest:.1f} km（近 4 週，目標 {LONG_RUN_GOAL} km）",
         ]
@@ -187,8 +222,8 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
             ratio = f"，前 4 週平均的 {w.load_ratio:.1f} 倍" if w.load_ratio else ""
             warn = " ⚠️" if w.load_ratio and w.load_ratio > LOAD_MAX else ""
             lines.append(f"• 訓練負荷：{cur.load:.0f}{ratio}{warn}")
-        if form := _form(cur.cadence, cur.stride_m, cur.vratio):
-            lines.append("• " + form)
+        if cur.cadence:
+            lines.append("• 跑姿：" + "｜".join(_week_form(cur, w.prev)))
     lines += ["", "🎯 下週建議"] + [f"• {s}" for s in suggestions(w, week_start)]
     lines += [
         f"👟 {name} 已 {km:.0f} km（上限 {SHOE_LIMIT} km）"
@@ -200,7 +235,7 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
     return "\n".join(lines)
 
 
-def run_report(run: Run, week_to_date: Totals, p: Plan) -> str:
+def run_report(run: Run, week_to_date: Totals, p: Plan, prev: Run | None = None) -> str:
     """單次跑步分析；week_to_date 含這次，p 是本週目標。"""
     local = run.start.astimezone(TZ)
     label = LABELS.get(run.label, run.label) if run.label else None
@@ -237,6 +272,8 @@ def run_report(run: Run, week_to_date: Totals, p: Plan) -> str:
     if extra:
         lines.append("• " + "｜".join(extra))
     lines += _progress_lines(week_to_date, p)
+    if prev:
+        lines += _compare(run, prev)
 
     tips = []
     if run.is_easy and run.heartrate:
@@ -250,6 +287,12 @@ def run_report(run: Run, week_to_date: Totals, p: Plan) -> str:
         tips.append(f"這次屬於「{label}」，強度較高，下一次安排輕鬆跑或休息")
     if run.cadence and run.cadence < CADENCE_GOAL:
         tips.append(f"步頻 {run.cadence:.0f}，往 {CADENCE_GOAL}–160 練")
+    if prev and run.cadence and prev.cadence and run.stride_m and prev.stride_m:
+        shrink = 1 - run.stride_m / prev.stride_m
+        if run.cadence > prev.cadence and shrink > STRIDE_DROP:
+            tips.append(
+                f"步頻 {run.cadence - prev.cadence:+.0f} 但步幅縮 {shrink:.0%}，維持步頻、步幅慢慢拉回"
+            )
     if tips:
         lines += ["", "💡 重點"] + [f"• {t}" for t in tips]
     return "\n".join(lines)

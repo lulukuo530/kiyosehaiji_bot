@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from kiyosehaiji.__main__ import modes
 from kiyosehaiji.report import PLAN_START, _stats, progress, run_report, suggestions, weekly
-from kiyosehaiji.runs import Run, merge, totals
+from kiyosehaiji.runs import Run, merge, previous, totals
 
 T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)  # 週一 08:00 台北
 LAST = date(2026, 11, 30)  # 本週一
@@ -101,3 +101,31 @@ def test_auto_adds_weekly_only_on_sunday_night():
     assert modes(["auto"], wed_night) == (True, False)
     assert modes(["run"], sun_night) == (True, False)
     assert modes([], sun_night) == (False, True)
+
+
+def test_run_report_compares_with_previous_same_kind_run():
+    before = run(minutes=0, label="AEROBIC_BASE", cadence=143, stride_m=0.94, gct_ms=288, hr=148)
+    now = run(
+        minutes=60 * 24 * 6,
+        sec=2000,
+        label="AEROBIC_BASE",
+        cadence=159,
+        stride_m=0.69,
+        gct_ms=297,
+        hr=139,
+    )
+    hard = run(minutes=60 * 24 * 3, label="TEMPO")
+    assert previous([before, hard, now], now) is before
+    text = run_report(now, *progress([before, now], LAST), before)
+    assert "步頻 143 → 159（+16）｜步幅 0.94 → 0.69 m" in text
+    assert "心率 148 → 139" in text and "觸地 288 → 297 ms" in text
+    assert "步幅縮 27%" in text
+    assert "跟上次" not in run_report(before, *progress([before], LAST))
+
+
+def test_weekly_compares_form_with_previous_week():
+    prev = run(minutes=-60 * 24 * 3, sec=1800, cadence=143, stride_m=0.94, gct_ms=288)
+    cur = run(minutes=60, sec=1800, cadence=159, stride_m=0.69, gct_ms=297)
+    text = weekly([prev, cur], LAST, TODAY, [])
+    assert "步頻 159（前週 143）" in text and "觸地 297 ms（前週 288）" in text
+    assert "平均配速 6:00/km（前週 6:00/km）" in text

@@ -45,6 +45,7 @@ class Totals:
     cadence: float | None
     stride_m: float | None
     vratio: float | None
+    gct_ms: float | None
     longest_km: float
     easy_count: int
     easy_heartrate: float | None
@@ -59,6 +60,13 @@ def merge(primary: list[Run], extra: list[Run]) -> list[Run]:
     """primary 優先；extra 中與 primary 同時段的視為重複丟掉。"""
     extras = [e for e in extra if all(abs(e.start - p.start) > SAME_RUN for p in primary)]
     return sorted(primary + extras, key=lambda r: r.start)
+
+
+def previous(runs: list[Run], run: Run) -> Run | None:
+    """run 之前最近一次同類（輕鬆／非輕鬆）的跑步；runs 需依時間排序。"""
+    return next(
+        (p for p in reversed(runs) if p.start < run.start and p.is_easy == run.is_easy), None
+    )
 
 
 def _wavg(runs: list[Run], attr: str) -> float | None:
@@ -83,6 +91,7 @@ def totals(runs: list[Run]) -> Totals:
         cadence=_wavg(runs, "cadence"),
         stride_m=_wavg(runs, "stride_m"),
         vratio=_wavg(runs, "vratio"),
+        gct_ms=_wavg(runs, "gct_ms"),
         longest_km=max((r.meters for r in runs), default=0) / 1000,
         easy_count=len(easy),
         easy_heartrate=_wavg(easy, "heartrate"),

@@ -10,7 +10,7 @@ import sys
 from datetime import date, datetime, time, timedelta
 
 from kiyosehaiji import garmin, report, strava, telegram
-from kiyosehaiji.runs import TZ, merge
+from kiyosehaiji.runs import TZ, merge, previous
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def run_messages(now: datetime, hours: int, only: str | None = None) -> list[str
     since = now - timedelta(hours=hours)
     week, p = report.progress(runs, monday)
     texts = [
-        report.run_report(r, week, p)
+        report.run_report(r, week, p, previous(runs, r))
         for r in runs
         if since <= r.start + timedelta(seconds=r.seconds) < now
     ]
