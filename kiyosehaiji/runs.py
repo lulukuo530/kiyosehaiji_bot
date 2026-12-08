@@ -49,11 +49,18 @@ class Totals:
     longest_km: float
     easy_count: int
     easy_heartrate: float | None
+    easy_km: float = 0
+    easy_seconds: float = 0
 
     @property
     def pace(self) -> float | None:
         """秒/公里。"""
         return self.seconds / self.km if self.km else None
+
+    @property
+    def easy_pace(self) -> float | None:
+        """輕鬆跑的秒/公里：同樣心率下變快代表進步。"""
+        return self.easy_seconds / self.easy_km if self.easy_km else None
 
 
 def merge(primary: list[Run], extra: list[Run]) -> list[Run]:
@@ -95,4 +102,6 @@ def totals(runs: list[Run]) -> Totals:
         longest_km=max((r.meters for r in runs), default=0) / 1000,
         easy_count=len(easy),
         easy_heartrate=_wavg(easy, "heartrate"),
+        easy_km=sum(r.meters for r in easy) / 1000,
+        easy_seconds=sum(r.seconds for r in easy),
     )

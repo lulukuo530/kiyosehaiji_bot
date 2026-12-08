@@ -1,7 +1,19 @@
 from datetime import UTC, date, datetime, timedelta
 
 from kiyosehaiji.__main__ import modes
-from kiyosehaiji.report import PLAN_START, _stats, progress, run_report, suggestions, weekly
+from kiyosehaiji.report import (
+    HALF,
+    LONG_RUN_MIN,
+    PLAN_START,
+    WEEK_KM_CAP,
+    WEEK_KM_START,
+    _stats,
+    plan,
+    progress,
+    run_report,
+    suggestions,
+    weekly,
+)
 from kiyosehaiji.runs import Run, merge, previous, totals
 
 T0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)  # 週一 08:00 台北
@@ -82,12 +94,66 @@ def test_suggestions_cutback_week_every_fourth_plan_week():
 
 
 def test_progress_shows_remaining_km_and_runs_against_last_week_plus_10_percent():
-    last_week, today_run = run(-7 * 24 * 60, km=10), run(km=3)
+    last_week, today_run = run(-7 * 24 * 60, km=20), run(km=3)
     text = run_report(today_run, *progress([last_week, today_run], LAST))
-    assert "本週進度：3.0 / 11 km｜1 / 3 次" in text
-    assert "還差：8.0 km、2 次（平均每次約 4.0 km）" in text
-    done = [run(i * 60, km=4) for i in range(3)]
+    assert "本週進度：3.0 / 22 km｜1 / 3 次" in text
+    assert "還差：19.0 km、2 次（平均每次約 9.5 km）" in text
+    done = [run(i * 60, km=8) for i in range(3)]
     assert "本週目標已達成 ✅" in run_report(done[0], *progress([last_week, *done], LAST))
+
+
+def test_plan_week_km_floor_cap_and_long_run_start():
+    ws = PLAN_START
+    small = plan(
+        _stats([Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0)], ws),
+        ws,
+    )
+    assert (small.km, small.long_run) == (WEEK_KM_START, LONG_RUN_MIN)
+    big = [
+        Run(
+            datetime.combine(ws, datetime.min.time(), tzinfo=UTC) + timedelta(days=i),
+            10000,
+            3600,
+            140.0,
+        )
+        for i in range(3)
+    ]
+    stats = _stats(big, ws)
+    assert plan(stats, ws).km == WEEK_KM_CAP
+
+
+def test_suggestions_follow_half_marathon_plan():
+    ws = PLAN_START
+    r = Run(
+        datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0, hard_seconds=2000
+    )
+    out = " ".join(suggestions(_stats([r], ws), ws))
+    assert "2 次平日 4–6 km 輕鬆跑 + 1 次長跑約 8 km" in out and "每 8–10 分鐘走 1 分鐘" in out
+    assert "超過就走" in out and "重訓維持 1–2 次" in out and "加速跑" not in out
+    later = PLAN_START + timedelta(weeks=8)  # 下週是第 10 週
+    r2 = Run(datetime.combine(later, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0)
+    assert any("加速跑" in s for s in suggestions(_stats([r2], later), later))
+
+
+def test_taper_in_last_two_weeks():
+    ws = HALF - timedelta(days=HALF.weekday() + 14)  # 下週離半馬 1 週
+    r = Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 20000, 9000, 140.0)
+    p = plan(_stats([r], ws), ws)
+    assert p.long_run is None and p.km == 20 * 0.7 and "賽前減量" in p.note
+
+
+def test_run_report_goal_long_run_and_no_speed_early():
+    tempo = Run(datetime(2026, 12, 9, tzinfo=UTC), 9000, 3600, 150.0, label="TEMPO")
+    text = run_report(tempo, *progress([tempo], date(2026, 12, 7)))
+    assert "前 8 週不練速度" in text and "每 8–10 分鐘走 1 分鐘" in text
+    assert "🎯 完整、舒服、輕鬆地跑完半馬，並且越跑越快（半馬剩 21 週）" in text
+
+
+def test_weekly_shows_easy_pace_vs_last_week():
+    prev = run(minutes=-60 * 24 * 3, km=4, sec=2400, hr=135, label="AEROBIC_BASE")
+    cur = run(minutes=60, km=4, sec=2200, hr=135, label="AEROBIC_BASE")
+    text = weekly([prev, cur], LAST, TODAY, [])
+    assert "輕鬆跑配速 9:10/km（前週 10:00/km）" in text
 
 
 def test_auto_adds_weekly_only_on_sunday_night():
