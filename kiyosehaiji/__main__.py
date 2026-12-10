@@ -7,12 +7,45 @@ auto：排程用，一律做 run；週日 22:00 之後再加 weekly。
 import logging
 import os
 import sys
+import time as clock
 from datetime import date, datetime, time, timedelta
+
+import requests
 
 from kiyosehaiji import garmin, report, strava, telegram
 from kiyosehaiji.runs import TZ, merge, previous
 
 log = logging.getLogger(__name__)
+RETRIES = 2  # 讀取失敗後再試幾次
+RETRY_WAIT = 5  # 秒
+HTTP_REASONS = {401: "金鑰失效", 403: "沒有權限", 429: "請求過多"}
+
+
+def reason(exc: Exception) -> str:
+    """讀取失敗的簡短原因，附在 Telegram 警告後面。"""
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        code = exc.response.status_code
+        text = HTTP_REASONS.get(code, "伺服器錯誤" if code >= 500 else "")
+        return f"{code} {text}".strip()
+    if isinstance(exc, requests.Timeout):
+        return "逾時"
+    if isinstance(exc, requests.ConnectionError):
+        return "連線失敗"
+    if isinstance(exc, KeyError):
+        return f"缺少 {exc.args[0]}"
+    return type(exc).__name__
+
+
+def fetch_with_retry(name, fetch, wait=RETRY_WAIT):
+    """失敗就等 wait 秒再試，最多 RETRIES 次；全部失敗則丟出最後一次的例外。"""
+    for attempt in range(RETRIES + 1):
+        try:
+            return fetch()
+        except Exception as exc:
+            if attempt == RETRIES or isinstance(exc, KeyError):
+                raise
+            log.warning("%s 讀取失敗（%s），%d 秒後重試", name, reason(exc), wait)
+            clock.sleep(wait)
 
 
 def _strava(env, start, end):
@@ -39,10 +72,10 @@ def collect(first: date, last: date, only: str | None):
         if only and name.lower() != only:
             continue
         try:
-            results[name] = fetch()
-        except Exception:
+            results[name] = fetch_with_retry(name, fetch)
+        except Exception as exc:
             log.exception("%s 讀取失敗", name)
-            failed.append(name)
+            failed.append(f"{name}（{reason(exc)}）")
     if not results:
         raise RuntimeError("Strava、Garmin 都讀取失敗")
     strava_runs, shoes = results.get("Strava", ([], []))

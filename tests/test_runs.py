@@ -1,6 +1,9 @@
 from datetime import UTC, date, datetime, timedelta
 
-from kiyosehaiji.__main__ import modes
+import pytest
+import requests
+
+from kiyosehaiji.__main__ import fetch_with_retry, modes, reason
 from kiyosehaiji.report import (
     HALF,
     LONG_RUN_MIN,
@@ -195,3 +198,36 @@ def test_weekly_compares_form_with_previous_week():
     text = weekly([prev, cur], LAST, TODAY, [])
     assert "步頻 159（前週 143）" in text and "觸地 297 ms（前週 288）" in text
     assert "平均配速 6:00/km（前週 6:00/km）" in text
+
+
+def _http_error(code):
+    resp = requests.Response()
+    resp.status_code = code
+    return requests.HTTPError(response=resp)
+
+
+def test_reason_is_short_and_readable():
+    assert reason(_http_error(429)) == "429 請求過多"
+    assert reason(_http_error(503)) == "503 伺服器錯誤"
+    assert reason(_http_error(400)) == "400"
+    assert reason(requests.Timeout()) == "逾時"
+    assert reason(requests.ConnectionError()) == "連線失敗"
+    assert reason(KeyError("GARMIN_API_KEY")) == "缺少 GARMIN_API_KEY"
+
+
+def test_fetch_retries_then_succeeds_or_raises():
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise _http_error(503)
+        return "ok"
+
+    assert fetch_with_retry("Garmin", flaky, wait=0) == "ok" and len(calls) == 3
+
+    def broken():
+        raise _http_error(429)
+
+    with pytest.raises(requests.HTTPError):
+        fetch_with_retry("Garmin", broken, wait=0)
