@@ -77,9 +77,11 @@ uv run pytest
 
 ## 部署（Cloud Run Job + Cloud Scheduler）
 
+平常不用手動部署：push 到 `main` 就會自動部署（見下方）。
+
 ```
 direnv exec . scripts/setup.sh    # 一次性：建立 Secret Manager 與排程
-direnv exec . scripts/deploy.sh   # 部署；之後改程式只需重跑這個
+direnv exec . scripts/deploy.sh   # 備用：在本機或 Cloud Shell 手動部署
 ```
 
 ### 自動部署（GitHub Actions）
@@ -94,8 +96,12 @@ push 到 `main` 時，`.github/workflows/deploy.yml` 會先跑測試，通過後
 Job 名稱 `kiyosehaiji`，GCP project 與 service account 跟 kacchan_umibot 共用，`garmin-api-key` 沿用其 secret。手動觸發：
 
 ```
-gcloud run jobs execute kiyosehaiji --region asia-east1 --args=run --wait
+gcloud run jobs execute kiyosehaiji --region asia-east1 --project bakugo-katsuki-666 --args=run --wait
+gcloud run jobs execute kiyosehaiji --region asia-east1 --project bakugo-katsuki-666 --args=run,--hours=48 --wait
+gcloud run jobs execute kiyosehaiji --region asia-east1 --project bakugo-katsuki-666 --args=weekly,--now=2026-12-13T22:30 --wait
 ```
+
+第二行把單次分析的範圍拉到 48 小時；第三行用 `--now` 假設時間，重發指定那週（週日晚上）的總結與下週建議。
 
 ## 已知限制
 
