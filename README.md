@@ -82,6 +82,15 @@ direnv exec . scripts/setup.sh    # 一次性：建立 Secret Manager 與排程
 direnv exec . scripts/deploy.sh   # 部署；之後改程式只需重跑這個
 ```
 
+### 自動部署（GitHub Actions）
+
+push 到 `main` 時，`.github/workflows/deploy.yml` 會先跑測試，通過後執行 `scripts/deploy.sh`；只改 `*.md` 或 `.claude/` 不會部署。也可以在 GitHub 的 Actions 頁面手動執行（workflow_dispatch）。
+
+- 用 Workload Identity 登入 Google Cloud，不存金鑰；只信任本 repo 的 `main` 分支，部署用 service account 為 `kiyosehaiji-deployer`。
+- 一次性設定：在 Cloud Shell 執行 `bash scripts/setup_github_deploy.sh`，把最後印出的 `WIF_PROVIDER`、`DEPLOY_SA` 設成 repo 的 Variables。
+- repo 的 Secrets 需要 `TELEGRAM_CHAT_ID`、`STRAVA_CLIENT_ID`（部署時帶入的環境變數）。
+- 沒設定 `WIF_PROVIDER` 時只跑測試、不部署。
+
 Job 名稱 `kiyosehaiji`，GCP project 與 service account 跟 kacchan_umibot 共用，`garmin-api-key` 沿用其 secret。手動觸發：
 
 ```
