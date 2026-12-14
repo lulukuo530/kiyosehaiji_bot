@@ -14,6 +14,8 @@ LONG_RUN_MIN = 8  # km；長跑從 8–10 km 開始，達此距離的跑步提�
 WEEK_KM_START = 15  # km；週量從約 15 km 起
 WEEK_KM_CAP = 30  # km；週量慢慢到 25–30 km 就好
 CUTBACK = 0.7  # 降量週退回前一週的七成
+WEEKDAY_KM = (4, 6)  # 平日輕鬆跑每次距離；降量週下限放寬到 CUTBACK_WEEKDAY_MIN
+CUTBACK_WEEKDAY_MIN = 3
 SPEED_FROM_WEEK = 9  # 前 8 週不練速度，第 9 週起每週 1 次加速跑
 RUNS_TARGET = 3  # 每週至少幾次
 HARD_SHARE_GOAL = 0.25  # Zone 3 以上時間占比
@@ -105,6 +107,28 @@ def _weeks_to_half(monday: date) -> int:
     return (HALF - monday).days // 7
 
 
+def _secs(sec: float) -> str:
+    m, s = divmod(round(sec), 60)
+    return f"{m} 分 {s} 秒" if m else f"{s} 秒"
+
+
+def _easy_pace_line(cur: Totals, prev: Totals) -> str:
+    """輕鬆跑配速跟前週比：同樣（或更低）心率下變快才算進步。"""
+    head = f"輕鬆跑配速 {_pace(cur.easy_pace)}"
+    if not prev.easy_pace:
+        return head + "：之後跟這週比，同樣心率下變快 = 越跑越快"
+    head += f"（前週 {_pace(prev.easy_pace)}）"
+    diff = cur.easy_pace - prev.easy_pace
+    hr_up = (cur.easy_heartrate or 0) > (prev.easy_heartrate or 0) + 2
+    if diff <= -5:
+        if hr_up:
+            return head + f"：快了 {_secs(-diff)}，但心率也較高，還不算進步"
+        return head + f"：快了 {_secs(-diff)}，心率沒有變高，越跑越快 ✅"
+    if diff >= 5:
+        return head + f"：慢了 {_secs(diff)}；天氣熱、坡多或刻意放慢都正常，看長期趨勢"
+    return head + "：持平"
+
+
 def _countdown(today: date) -> str | None:
     parts = []
     if (days := (TENK - today).days) >= 0:
@@ -153,6 +177,14 @@ class Plan:
     long_run: float | None
     note: str
     cutback: bool
+    weekday: float | None = None  # 平日輕鬆跑每次距離；km = 2 × weekday + long_run
+
+
+def _split(km: float, long_run: float, weekday_min: float, long_min: float):
+    """把週量拆成 2 次平日 + 1 次長跑，回傳 (km, long_run, weekday)，三者加得起來。"""
+    long_run = round(max(min(long_run, km - 2 * weekday_min), long_min))
+    weekday = round(min(max((km - long_run) / 2, weekday_min), WEEKDAY_KM[1]))
+    return long_run + 2 * weekday, long_run, weekday
 
 
 def plan(w: Week, week_start: date) -> Plan:
@@ -167,17 +199,21 @@ def plan(w: Week, week_start: date) -> Plan:
         ratio = 0.7 if left else 0.5
         return Plan(w.cur.km * ratio, None, "賽前減量，不再拉長跑", cutback)
     if cutback:
-        return Plan(w.cur.km * CUTBACK, w.longest * CUTBACK, "降量週，退回約七成", cutback)
+        km, long_run, weekday = _split(
+            w.cur.km * CUTBACK, w.longest * CUTBACK, CUTBACK_WEEKDAY_MIN, 0
+        )
+        return Plan(km, long_run, "降量週，退回約七成", cutback, weekday)
     if w.growth_over:
         km, note = w.cur.km, "上週增幅偏大，先維持"
     else:
         km, note = w.cur.km * 1.1, "增幅不超過 10%"
     if km < WEEK_KM_START:
-        km, note = WEEK_KM_START, f"先到約 {WEEK_KM_START} km"
+        km, note = WEEK_KM_START, f"先從約 {WEEK_KM_START} km 起"
     if km > WEEK_KM_CAP:
         km, note = WEEK_KM_CAP, f"維持在 {WEEK_KM_CAP} km 以內就夠"
     long_run = min(max(w.longest + 1, LONG_RUN_MIN), LONG_RUN_GOAL)
-    return Plan(km, long_run, note, cutback)
+    km, long_run, weekday = _split(km, long_run, WEEKDAY_KM[0], LONG_RUN_MIN)
+    return Plan(km, long_run, note, cutback, weekday)
 
 
 def suggestions(w: Week, week_start: date) -> list[str]:
@@ -187,12 +223,16 @@ def suggestions(w: Week, week_start: date) -> list[str]:
         return [f"先恢復節奏：{RUNS_TARGET} 次輕鬆跑，每次 30–40 分鐘，心率 ≤{EASY_HR_TARGET}"]
     p = plan(w, week_start)
     nxt = week_start + timedelta(days=7)
-    out = [f"跑量約 {p.km:.0f} km（{p.note}），{RUNS_TARGET} 次、間隔至少一天"]
-    if p.long_run:
-        out.append(
-            f"2 次平日 4–6 km 輕鬆跑 + 1 次長跑約 {p.long_run:.0f} km"
-            f"（目標 {LONG_RUN_GOAL} km），長跑每 8–10 分鐘走 1 分鐘"
-        )
+    if p.long_run and p.weekday:
+        out = [
+            (
+                f"跑量約 {p.km:.0f} km：平日 2 × {p.weekday:.0f} km 輕鬆跑"
+                f" + 長跑 {p.long_run:.0f} km（{p.note}），間隔至少一天"
+            ),
+            f"長跑每 8–10 分鐘走 1 分鐘（長跑目標 {LONG_RUN_GOAL} km）",
+        ]
+    else:
+        out = [f"跑量約 {p.km:.0f} km（{p.note}），{RUNS_TARGET} 次、間隔至少一天"]
     if _weeks_to_half(nxt) == 3:
         out.append("這週的長跑是賽前最長的一次，之後開始減量")
     if cur.hard_share is not None and cur.hard_share > HARD_SHARE_GOAL:
@@ -255,10 +295,7 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
                 f"（目標 ≤{EASY_HR_TARGET}{before}）{ok}"
             )
             if cur.easy_pace:
-                prev = f"（前週 {_pace(w.prev.easy_pace)}）" if w.prev.easy_pace else ""
-                lines.append(
-                    f"• 輕鬆跑配速 {_pace(cur.easy_pace)}{prev}：同樣心率下變快 = 越跑越快"
-                )
+                lines.append("• " + _easy_pace_line(cur, w.prev))
         if cur.load is not None:
             ratio = f"，前 4 週平均的 {w.load_ratio:.1f} 倍" if w.load_ratio else ""
             warn = " ⚠️" if w.load_ratio and w.load_ratio > LOAD_MAX else ""

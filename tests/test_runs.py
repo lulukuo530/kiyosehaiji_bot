@@ -9,7 +9,6 @@ from kiyosehaiji.report import (
     LONG_RUN_MIN,
     PLAN_START,
     WEEK_KM_CAP,
-    WEEK_KM_START,
     _stats,
     plan,
     progress,
@@ -111,7 +110,11 @@ def test_plan_week_km_floor_cap_and_long_run_start():
         _stats([Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0)], ws),
         ws,
     )
-    assert (small.km, small.long_run) == (WEEK_KM_START, LONG_RUN_MIN)
+    assert (small.km, small.long_run, small.weekday) == (
+        16,
+        LONG_RUN_MIN,
+        4,
+    )  # 約 15 km 起，湊成 2×4+8
     big = [
         Run(
             datetime.combine(ws, datetime.min.time(), tzinfo=UTC) + timedelta(days=i),
@@ -122,7 +125,8 @@ def test_plan_week_km_floor_cap_and_long_run_start():
         for i in range(3)
     ]
     stats = _stats(big, ws)
-    assert plan(stats, ws).km == WEEK_KM_CAP
+    big_plan = plan(stats, ws)
+    assert big_plan.km <= WEEK_KM_CAP and big_plan.weekday == 6  # 長跑每週只加 1 km，平日最多 6 km
 
 
 def test_suggestions_follow_half_marathon_plan():
@@ -131,7 +135,9 @@ def test_suggestions_follow_half_marathon_plan():
         datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0, hard_seconds=2000
     )
     out = " ".join(suggestions(_stats([r], ws), ws))
-    assert "2 次平日 4–6 km 輕鬆跑 + 1 次長跑約 8 km" in out and "每 8–10 分鐘走 1 分鐘" in out
+    assert (
+        "跑量約 16 km：平日 2 × 4 km 輕鬆跑 + 長跑 8 km" in out and "每 8–10 分鐘走 1 分鐘" in out
+    )
     assert "超過就走" in out and "重訓維持 1–2 次" in out and "加速跑" not in out
     later = PLAN_START + timedelta(weeks=8)  # 下週是第 10 週
     r2 = Run(datetime.combine(later, datetime.min.time(), tzinfo=UTC), 6000, 2400, 140.0)
@@ -156,7 +162,14 @@ def test_weekly_shows_easy_pace_vs_last_week():
     prev = run(minutes=-60 * 24 * 3, km=4, sec=2400, hr=135, label="AEROBIC_BASE")
     cur = run(minutes=60, km=4, sec=2200, hr=135, label="AEROBIC_BASE")
     text = weekly([prev, cur], LAST, TODAY, [])
-    assert "輕鬆跑配速 9:10/km（前週 10:00/km）" in text
+    assert "輕鬆跑配速 9:10/km（前週 10:00/km）：快了 50 秒，心率沒有變高，越跑越快 ✅" in text
+    slower = weekly(
+        [cur, run(minutes=60 * 24 * 7 + 60, km=4, sec=2400, hr=135, label="AEROBIC_BASE")],
+        LAST + timedelta(days=7),
+        TODAY + timedelta(days=7),
+        [],
+    )
+    assert "慢了 50 秒；天氣熱" in slower
 
 
 def test_auto_adds_weekly_only_on_sunday_night():
@@ -231,3 +244,20 @@ def test_fetch_retries_then_succeeds_or_raises():
 
     with pytest.raises(requests.HTTPError):
         fetch_with_retry("Garmin", broken, wait=0)
+
+
+def test_plan_parts_add_up_to_weekly_km():
+    for longest, cur_km in [(9.2, 8.5), (12, 20), (16, 27), (17, 40), (6, 14)]:
+        ws = PLAN_START
+        runs = [
+            Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), longest * 1000, 3600, 135.0),
+            Run(
+                datetime.combine(ws, datetime.min.time(), tzinfo=UTC) + timedelta(days=2),
+                (cur_km - longest) * 1000,
+                3600,
+                135.0,
+            ),
+        ]
+        p = plan(_stats(runs, ws), ws)
+        assert p.km == 2 * p.weekday + p.long_run
+        assert 4 <= p.weekday <= 6 and p.long_run >= 8
