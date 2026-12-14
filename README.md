@@ -92,6 +92,7 @@ push 到 `main` 時，`.github/workflows/deploy.yml` 會先跑測試，通過後
 - 一次性設定：在 Cloud Shell 執行 `bash scripts/setup_github_deploy.sh`，把最後印出的 `WIF_PROVIDER`、`DEPLOY_SA` 設成 repo 的 Variables。
 - repo 的 Secrets 需要 `TELEGRAM_CHAT_ID`、`STRAVA_CLIENT_ID`（部署時帶入的環境變數）。
 - 沒設定 `WIF_PROVIDER` 時只跑測試、不部署。
+- 舊映像清理：`bash scripts/setup_registry_cleanup.sh`（一次性，Cloud Shell），每個映像只保留最近 3 個版本；倉庫跟 kacchan_umibot 共用，兩邊都會套用。
 
 Job 名稱 `kiyosehaiji`，GCP project 與 service account 跟 kacchan_umibot 共用，`garmin-api-key` 沿用其 secret。手動觸發：
 

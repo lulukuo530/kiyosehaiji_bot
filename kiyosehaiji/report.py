@@ -229,7 +229,7 @@ def suggestions(w: Week, week_start: date) -> list[str]:
                 f"跑量約 {p.km:.0f} km：平日 2 × {p.weekday:.0f} km 輕鬆跑"
                 f" + 長跑 {p.long_run:.0f} km（{p.note}），間隔至少一天"
             ),
-            f"長跑每 8–10 分鐘走 1 分鐘（長跑目標 {LONG_RUN_GOAL} km）",
+            f"長跑每 8–10 分鐘走 1 分鐘（最終長跑目標 {LONG_RUN_GOAL} km，每週加 1 km）",
         ]
     else:
         out = [f"跑量約 {p.km:.0f} km（{p.note}），{RUNS_TARGET} 次、間隔至少一天"]
