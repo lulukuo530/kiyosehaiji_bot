@@ -42,10 +42,16 @@ gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=glo
     --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
     --attribute-condition="assertion.repository=='$REPO' && assertion.ref=='refs/heads/main'"
 
-gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" \
-  --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.repository/$REPO" \
-  >/dev/null
+# 剛建立的 service account 要一點時間才能設定權限，失敗就等 15 秒重試
+for i in 1 2 3 4 5 6 7 8; do
+  gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" \
+    --role=roles/iam.workloadIdentityUser \
+    --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.repository/$REPO" \
+    >/dev/null && break
+  [ "$i" = 8 ] && exit 1
+  echo "service account 還在建立中，15 秒後重試（$i/8）"
+  sleep 15
+done
 
 echo
 echo "完成。把下面兩行貼給 Claude，或設定成 GitHub repo 的 Variables："
