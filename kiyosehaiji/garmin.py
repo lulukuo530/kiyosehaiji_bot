@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 
 import requests
 
-from kiyosehaiji.runs import Run
+from kiyosehaiji.runs import HARD_FROM_ZONE, Run
 
 BASE = "https://personal.connectapi.garmin.com"
 TIMEOUT = 30
@@ -27,7 +27,7 @@ def make_session(api_key: str) -> requests.Session:
 def _hard_seconds(a: dict) -> float | None:
     if a.get("hrTimeInZone_1") is None:
         return None
-    return sum(a.get(f"hrTimeInZone_{i}") or 0 for i in (3, 4, 5))
+    return sum(a.get(f"hrTimeInZone_{i}") or 0 for i in range(HARD_FROM_ZONE, 6))
 
 
 def fetch_runs(session: requests.Session, start: date, end: date) -> list[Run]:

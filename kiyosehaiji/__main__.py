@@ -85,7 +85,7 @@ def collect(first: date, last: date, only: str | None):
 
 def weekly_message(today: date, only: str | None = None) -> str:
     monday = today - timedelta(days=today.weekday())
-    runs, shoes, failed = collect(monday - timedelta(days=28), monday + timedelta(days=6), only)
+    runs, shoes, failed = collect(monday - timedelta(days=35), monday + timedelta(days=6), only)
     text = report.weekly(runs, monday, today, shoes)
     return text + ("\n\n⚠️ 讀取失敗：" + "、".join(failed) if failed else "")
 

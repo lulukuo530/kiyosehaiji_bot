@@ -3,27 +3,22 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from kiyosehaiji.runs import TZ, Run, Totals, totals
+from kiyosehaiji.runs import HARD_FROM_ZONE, TZ, Run, Totals, totals
 
 PLAN_START = date(2026, 12, 7)  # 備戰第 1 週的週一；每 4 週一次降量週
 TENK = date(2027, 4, 10)  # 10k 比賽
 HALF = date(2027, 5, 9)  # 半馬目標
 GOAL = "完整、舒服、輕鬆地跑完半馬，並且越跑越快"
 LONG_RUN_GOAL = 18  # km；計畫 16–18 km 就夠，不需跑滿 21 km
-LONG_RUN_MIN = 8  # km；長跑從 8–10 km 開始，達此距離的跑步提醒跑走
-WEEK_KM_START = 15  # km；週量從約 15 km 起
-WEEK_KM_CAP = 30  # km；週量慢慢到 25–30 km 就好
-CUTBACK = 0.7  # 降量週退回前一週的七成
-WEEKDAY_KM = (4, 6)  # 平日輕鬆跑每次距離；降量週下限放寬到 CUTBACK_WEEKDAY_MIN
-CUTBACK_WEEKDAY_MIN = 3
+LONG_RUN_MIN = 8  # km；長跑從 8 km 開始，每週加 1 km；達此距離的跑步提醒跑走
+CUTBACK = 0.7  # 降量週長跑退回近 4 週最長的七成
+OVER_PLAN = 1.15  # 實際週量超過目標這個倍數（且多 2 km 以上）才警告
 SPEED_FROM_WEEK = 9  # 前 8 週不練速度，第 9 週起每週 1 次加速跑
 RUNS_TARGET = 3  # 每週至少幾次
-HARD_SHARE_GOAL = 0.25  # Zone 3 以上時間占比
+HARD_SHARE_GOAL = 0.20  # Zone 4 以上時間占比（輕鬆跑心率 135 落在 Zone 3，不算）
 EASY_HR_TARGET = 135  # 輕鬆跑平均心率上限（計畫目標；Zone 2 為 111–129）
 CADENCE_GOAL = 155  # 步頻低於此值提醒往 155–160 練
 STRIDE_DROP = 0.15  # 步頻上升但步幅縮超過此比例時提醒
-GROWTH_MAX = 0.10  # 週增幅警戒；不到 GROWTH_MIN_KM 的小量不警告
-GROWTH_MIN_KM = 2
 LOAD_MAX = 1.3  # 本週負荷 / 前 4 週平均
 SHOE_LIMIT = 700  # km；達 80% 才提醒
 SHOE_ALERT = 0.8
@@ -147,11 +142,6 @@ class Week:
     longest: float  # 近 4 週（含本週）最長一跑
 
     @property
-    def growth_over(self) -> bool:
-        diff = self.cur.km - self.prev.km
-        return bool(self.prev.km) and diff / self.prev.km > GROWTH_MAX and diff > GROWTH_MIN_KM
-
-    @property
     def load_ratio(self) -> float | None:
         if self.cur.load is None or not self.base_load:
             return None
@@ -180,40 +170,37 @@ class Plan:
     weekday: float | None = None  # 平日輕鬆跑每次距離；km = 2 × weekday + long_run
 
 
-def _split(km: float, long_run: float, weekday_min: float, long_min: float):
-    """把週量拆成 2 次平日 + 1 次長跑，回傳 (km, long_run, weekday)，三者加得起來。"""
-    long_run = round(max(min(long_run, km - 2 * weekday_min), long_min))
-    weekday = round(min(max((km - long_run) / 2, weekday_min), WEEKDAY_KM[1]))
-    return long_run + 2 * weekday, long_run, weekday
+def weekday_km(long_run: float) -> int:
+    """平日輕鬆跑每次距離，隨長跑加長：長跑 <12 km 跑 4 km、<15 km 跑 5 km，之後 6 km。"""
+    return 4 if long_run < 12 else 5 if long_run < 15 else 6
 
 
 def plan(w: Week, week_start: date) -> Plan:
-    """week_start 是 w 那週的週一；回傳「下一週」的目標。"""
+    """week_start 是 w 那週的週一；回傳「下一週」的目標。
+
+    長跑 = 近 4 週最長 + 1 km（至少 LONG_RUN_MIN、最多 LONG_RUN_GOAL），降量週之後
+    從降量前的距離接著加；平日 2 次依長跑距離決定；週量 = 2 × 平日 + 長跑。
+    """
     nxt = week_start + timedelta(days=7)
     next_no = _plan_week(nxt)
     cutback = next_no > 0 and next_no % 4 == 0
-    if not w.cur.count:
+    if not w.cur.count and not w.longest:
         return Plan(w.base_km or None, None, "上週沒跑，先回到前 4 週平均", cutback)
     left = _weeks_to_half(nxt)
     if 0 <= left <= 1:  # 最後 2 週減量
         ratio = 0.7 if left else 0.5
         return Plan(w.cur.km * ratio, None, "賽前減量，不再拉長跑", cutback)
+    if nxt <= TENK < nxt + timedelta(days=7):
+        weekday = weekday_km(w.longest)
+        return Plan(2 * weekday + 10, 10, "10k 比賽週，比賽就是這週的長跑", cutback, weekday)
     if cutback:
-        km, long_run, weekday = _split(
-            w.cur.km * CUTBACK, w.longest * CUTBACK, CUTBACK_WEEKDAY_MIN, 0
-        )
-        return Plan(km, long_run, "降量週，退回約七成", cutback, weekday)
-    if w.growth_over:
-        km, note = w.cur.km, "上週增幅偏大，先維持"
-    else:
-        km, note = w.cur.km * 1.1, "增幅不超過 10%"
-    if km < WEEK_KM_START:
-        km, note = WEEK_KM_START, f"先從約 {WEEK_KM_START} km 起"
-    if km > WEEK_KM_CAP:
-        km, note = WEEK_KM_CAP, f"維持在 {WEEK_KM_CAP} km 以內就夠"
-    long_run = min(max(w.longest + 1, LONG_RUN_MIN), LONG_RUN_GOAL)
-    km, long_run, weekday = _split(km, long_run, WEEKDAY_KM[0], LONG_RUN_MIN)
-    return Plan(km, long_run, note, cutback, weekday)
+        long_run = round(w.longest * CUTBACK)
+        weekday = 4 if long_run >= LONG_RUN_MIN else 3
+        return Plan(2 * weekday + long_run, long_run, "降量週，長跑退回約七成", cutback, weekday)
+    long_run = round(min(max(w.longest + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
+    weekday = weekday_km(long_run)
+    note = "長跑維持最長距離" if long_run == LONG_RUN_GOAL else "長跑比近 4 週最長多 1 km"
+    return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
 
 
 def suggestions(w: Week, week_start: date) -> list[str]:
@@ -235,7 +222,8 @@ def suggestions(w: Week, week_start: date) -> list[str]:
         out = [f"跑量約 {p.km:.0f} km（{p.note}），{RUNS_TARGET} 次、間隔至少一天"]
     if _weeks_to_half(nxt) == 3:
         out.append("這週的長跑是賽前最長的一次，之後開始減量")
-    if cur.hard_share is not None and cur.hard_share > HARD_SHARE_GOAL:
+    too_hard = cur.hard_share is not None and cur.hard_share > HARD_SHARE_GOAL
+    if too_hard or (cur.easy_heartrate or 0) > EASY_HR_TARGET:
         out.append(f"輕鬆跑心率壓在 {EASY_HR_TARGET} 以下，超過就走；前 2 公里刻意最慢")
     if _plan_week(nxt) >= SPEED_FROM_WEEK and _weeks_to_half(nxt) > 1:
         out.append("挑 1 次輕鬆跑，尾段做 4–6 次 20 秒加速跑，中間慢走或慢跑休息")
@@ -266,26 +254,31 @@ def _progress_lines(done: Totals, p: Plan) -> list[str]:
 
 
 def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str, float]]) -> str:
-    """週日晚上的總結：week_start 是本週一，runs 需涵蓋它之前 4 週。"""
+    """週日晚上的總結：week_start 是本週一，runs 需涵蓋它之前 5 週（本週目標要用上週算）。"""
     w, cur = _stats(runs, week_start), _stats(runs, week_start).cur
     lines = [f"📊 本週總結（{week_start:%m/%d}–{week_start + timedelta(days=6):%m/%d}）"]
     if not cur.count:
         lines.append("• 本週沒有跑步紀錄")
     else:
         hr = f"{cur.heartrate:.0f}" if cur.heartrate else "—"
-        growth = ""
-        if w.prev.km:
-            growth = f"，{(cur.km - w.prev.km) / w.prev.km:+.0%}{' ⚠️' if w.growth_over else ''}"
+        growth = f"，{(cur.km - w.prev.km) / w.prev.km:+.0%}" if w.prev.km else ""
+        target = plan(
+            _stats(runs, week_start - timedelta(days=7)), week_start - timedelta(days=7)
+        ).km
+        goal = ""
+        if target:
+            over = cur.km > target * OVER_PLAN and cur.km - target > 2
+            goal = f"本週目標 {target:.0f}{'，超過太多 ⚠️' if over else ''}｜"
         lines += [
             f"• 共 {cur.count} 次｜{cur.km:.1f} km｜{_duration(cur.seconds)}",
             f"• 平均配速 {_pace(cur.pace)}{f'（前週 {_pace(w.prev.pace)}）' if w.prev.pace else ''}｜平均心率 {hr}",
-            f"• 週跑量：{cur.km:.1f} km（前週 {w.prev.km:.1f}{growth}｜前 4 週平均 {w.base_km:.1f}）",
+            f"• 週跑量：{cur.km:.1f} km（{goal}前週 {w.prev.km:.1f}{growth}｜前 4 週平均 {w.base_km:.1f}）",
             f"• 最長一跑：{w.longest:.1f} km（近 4 週，目標 {LONG_RUN_GOAL} km）",
         ]
         if cur.hard_share is not None:
             warn = " ⚠️" if cur.hard_share > HARD_SHARE_GOAL else ""
             lines.append(
-                f"• Zone 3 以上：{cur.hard_share:.0%}（目標 ≤{HARD_SHARE_GOAL:.0%}）{warn}"
+                f"• Zone {HARD_FROM_ZONE} 以上：{cur.hard_share:.0%}（目標 ≤{HARD_SHARE_GOAL:.0%}）{warn}"
             )
         if cur.easy_heartrate:
             before = f"，前週 {w.prev.easy_heartrate:.0f}" if w.prev.easy_heartrate else ""
@@ -331,7 +324,9 @@ def run_report(run: Run, week_to_date: Totals, p: Plan, prev: Run | None = None)
     if run.hard_seconds is not None:
         share = run.hard_seconds / run.seconds
         warn = " ⚠️" if share > HARD_SHARE_GOAL else ""
-        lines.append(f"• Zone 3 以上：{share:.0%}（目標 ≤{HARD_SHARE_GOAL:.0%}）{warn}")
+        lines.append(
+            f"• Zone {HARD_FROM_ZONE} 以上：{share:.0%}（目標 ≤{HARD_SHARE_GOAL:.0%}）{warn}"
+        )
     if run.te is not None:
         load = f"｜負荷 {run.load:.0f}" if run.load is not None else ""
         lines.append(f"• 訓練效果：有氧 {run.te:.1f}（{label}）{load}")

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Taipei")
+HARD_FROM_ZONE = 4  # 這個心率區間以上算「高強度」（輕鬆跑心率 135 在 Zone 3）
 SAME_RUN = timedelta(minutes=5)  # 開始時間相差在此內視為同一次跑步
 EASY_LABELS = {"RECOVERY", "AEROBIC_BASE"}  # Garmin 訓練效果標籤中算輕鬆跑的
 
@@ -17,7 +18,7 @@ class Run:
     heartrate: float | None
     gear_id: str | None = None  # 只有 Strava 有
     load: float | None = None  # Garmin 訓練負荷
-    hard_seconds: float | None = None  # 心率 Zone 3 以上的秒數
+    hard_seconds: float | None = None  # 心率 HARD_FROM_ZONE 以上的秒數
     cadence: float | None = None  # 步/分
     stride_m: float | None = None
     vratio: float | None = None  # 垂直比 %
@@ -41,7 +42,7 @@ class Totals:
     seconds: float
     heartrate: float | None  # 以下加權平均皆以時間加權
     load: float | None
-    hard_share: float | None  # Zone 3 以上時間 / 總時間，分母與 Garmin App 相同
+    hard_share: float | None  # HARD_FROM_ZONE 以上時間 / 總時間，分母與 Garmin App 相同
     cadence: float | None
     stride_m: float | None
     vratio: float | None
