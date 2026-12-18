@@ -279,3 +279,13 @@ def test_plan_parts_add_up_to_weekly_km():
         p = plan(_stats(runs, ws), ws)
         assert p.km == 2 * p.weekday + p.long_run
         assert 4 <= p.weekday <= 6 and 8 <= p.long_run <= 18
+
+
+def test_long_run_ignores_old_long_runs():
+    """一個月前跑過 9.2 km、最近都只跑 3–6 km：這週長跑從 8 km 起，不是 10 km。"""
+    old = _week_runs(PLAN_START - timedelta(weeks=2), 9.2)
+    recent = _week_runs(PLAN_START - timedelta(weeks=1), 3.8, 6.4) + _week_runs(
+        PLAN_START, 4.5, 3.9
+    )
+    p = plan(_stats(old + recent, PLAN_START), PLAN_START)
+    assert (p.km, p.long_run, p.weekday) == (16, 8, 4)

@@ -140,6 +140,7 @@ class Week:
     base_km: float  # 前 4 週平均
     base_load: float | None
     longest: float  # 近 4 週（含本週）最長一跑
+    recent_long: float  # 近 2 週（含本週）最長一跑：長跑從這裡接著加，降量週只有 1 週，跳得過
 
     @property
     def load_ratio(self) -> float | None:
@@ -158,6 +159,7 @@ def _stats(runs: list[Run], week_start: date) -> Week:
         base_km=sum(w.km for w in base) / 4,
         base_load=sum(loads) / len(loads) if loads else None,
         longest=max(back(i).longest_km for i in range(4)),
+        recent_long=max(back(i).longest_km for i in range(2)),
     )
 
 
@@ -178,7 +180,7 @@ def weekday_km(long_run: float) -> int:
 def plan(w: Week, week_start: date) -> Plan:
     """week_start 是 w 那週的週一；回傳「下一週」的目標。
 
-    長跑 = 近 4 週最長 + 1 km（至少 LONG_RUN_MIN、最多 LONG_RUN_GOAL），降量週之後
+    長跑 = 近 2 週最長 + 1 km（至少 LONG_RUN_MIN、最多 LONG_RUN_GOAL），降量週之後
     從降量前的距離接著加；平日 2 次依長跑距離決定；週量 = 2 × 平日 + 長跑。
     """
     nxt = week_start + timedelta(days=7)
@@ -191,15 +193,15 @@ def plan(w: Week, week_start: date) -> Plan:
         ratio = 0.7 if left else 0.5
         return Plan(w.cur.km * ratio, None, "賽前減量，不再拉長跑", cutback)
     if nxt <= TENK < nxt + timedelta(days=7):
-        weekday = weekday_km(w.longest)
+        weekday = weekday_km(w.recent_long)
         return Plan(2 * weekday + 10, 10, "10k 比賽週，比賽就是這週的長跑", cutback, weekday)
     if cutback:
-        long_run = round(w.longest * CUTBACK)
+        long_run = round(w.recent_long * CUTBACK)
         weekday = 4 if long_run >= LONG_RUN_MIN else 3
         return Plan(2 * weekday + long_run, long_run, "降量週，長跑退回約七成", cutback, weekday)
-    long_run = round(min(max(w.longest + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
+    long_run = round(min(max(w.recent_long + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
     weekday = weekday_km(long_run)
-    note = "長跑維持最長距離" if long_run == LONG_RUN_GOAL else "長跑比近 4 週最長多 1 km"
+    note = "長跑維持最長距離" if long_run == LONG_RUN_GOAL else "長跑比近 2 週最長多 1 km"
     return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
 
 
