@@ -7,9 +7,9 @@ from kiyosehaiji.runs import HARD_FROM_ZONE, TZ, Run, Totals, totals
 
 PLAN_START = date(2026, 12, 7)  # 備戰第 1 週的週一；每 4 週一次降量週
 TENK = date(2027, 4, 10)  # 10k 比賽
-HALF = date(2027, 5, 9)  # 半馬目標
+HALF = date(2027, 5, 22)  # 半馬：星光馬拉松 21k（週六晚上）
 GOAL = "完整、舒服、輕鬆地跑完半馬，並且越跑越快"
-LONG_RUN_GOAL = 18  # km；計畫 16–18 km 就夠，不需跑滿 21 km
+LONG_RUN_GOAL = 21  # km；賽前 3 週（5 月初）跑到一次 21 km，確認自己跑得完
 LONG_RUN_MIN = 8  # km；長跑從 8 km 開始，每週加 1 km；達此距離的跑步提醒跑走
 CUTBACK = 0.7  # 降量週長跑退回近 4 週最長的七成
 OVER_PLAN = 1.15  # 實際週量超過目標這個倍數（且多 2 km 以上）才警告
@@ -189,9 +189,12 @@ def plan(w: Week, week_start: date) -> Plan:
     if not w.cur.count and not w.longest:
         return Plan(w.base_km or None, None, "上週沒跑，先回到前 4 週平均", cutback)
     left = _weeks_to_half(nxt)
-    if 0 <= left <= 1:  # 最後 2 週減量
-        ratio = 0.7 if left else 0.5
-        return Plan(w.cur.km * ratio, None, "賽前減量，不再拉長跑", cutback)
+    if left == 0:  # 比賽週：平日 2 次很輕鬆的短跑，週六晚上比賽
+        return Plan(2 * 3 + 21, 21, "比賽週，週六晚上就是半馬", cutback, 3)
+    if left in (1, 2):  # 五月維持跑量，最後 1 週再減量
+        ratio, weekday, note = (0.6, 4, "賽前減量") if left == 1 else (0.8, 5, "維持跑量")
+        long_run = round(min(LONG_RUN_GOAL * ratio, w.recent_long))
+        return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
     if nxt <= TENK < nxt + timedelta(days=7):
         weekday = weekday_km(w.recent_long)
         return Plan(2 * weekday + 10, 10, "10k 比賽週，比賽就是這週的長跑", cutback, weekday)
@@ -201,7 +204,7 @@ def plan(w: Week, week_start: date) -> Plan:
         return Plan(2 * weekday + long_run, long_run, "降量週，長跑退回約七成", cutback, weekday)
     long_run = round(min(max(w.recent_long + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
     weekday = weekday_km(long_run)
-    note = "長跑維持最長距離" if long_run == LONG_RUN_GOAL else "長跑比近 2 週最長多 1 km"
+    note = f"長跑到 {LONG_RUN_GOAL} km" if long_run == LONG_RUN_GOAL else "長跑比近 2 週最長多 1 km"
     return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
 
 

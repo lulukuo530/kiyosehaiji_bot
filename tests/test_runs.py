@@ -96,9 +96,9 @@ def test_suggestions_cutback_week_every_fourth_plan_week():
 def test_progress_shows_remaining_km_and_runs_against_this_week_plan():
     last_week, today_run = run(-7 * 24 * 60, km=20), run(km=3)
     text = run_report(today_run, *progress([last_week, today_run], LAST))
-    assert "本週進度：3.0 / 30 km｜1 / 3 次" in text  # 長跑 18 + 平日 2 × 6
-    assert "還差：27.0 km、2 次（平均每次約 13.5 km）" in text
-    done = [run(i * 60, km=10) for i in range(3)]
+    assert "本週進度：3.0 / 33 km｜1 / 3 次" in text  # 長跑 21 + 平日 2 × 6
+    assert "還差：30.0 km、2 次（平均每次約 15.0 km）" in text
+    done = [run(i * 60, km=11) for i in range(3)]
     assert "本週目標已達成 ✅" in run_report(done[0], *progress([last_week, *done], LAST))
 
 
@@ -112,7 +112,7 @@ def test_plan_long_run_plus_one_and_weekday_grows_with_it():
     for kms, expected in [
         ((6,), (16, 8, 4)),
         ((4, 4, 11), (22, 12, 5)),
-        ((6, 6, 17.6), (30, 18, 6)),
+        ((6, 6, 17.6), (31, 19, 6)),
     ]:
         p = plan(_stats(_week_runs(ws, *kms), ws), ws)
         assert (p.km, p.long_run, p.weekday) == expected
@@ -128,17 +128,18 @@ def test_after_cutback_long_run_resumes_from_before_cutback():
     assert (after.km, after.long_run, after.weekday) == (18, 10, 4)
 
 
-def test_season_reaches_18_km_long_run_by_march():
-    """完全照建議跑，3 月中前長跑要到 18 km，不能卡在原地。"""
+def test_season_reaches_21_km_in_early_may():
+    """完全照建議跑：3 月中長跑到 18 km、5 月初到 21 km，五月維持再減量，不能卡在原地。"""
     runs, ws, longs = _week_runs(PLAN_START, 4.5, 4), PLAN_START, {}
-    while ws < date(2027, 4, 12):
+    while ws < HALF - timedelta(days=HALF.weekday()):
         p = plan(_stats(runs, ws), ws)
         ws += timedelta(weeks=1)
         runs += _week_runs(ws, p.weekday, p.weekday, p.long_run)
         longs[ws] = p.long_run
     assert max(v for d, v in longs.items() if d <= date(2027, 3, 15)) == 18
     assert longs[date(2027, 4, 5)] == 10  # 10k 比賽週，比賽當長跑
-    assert longs[date(2027, 4, 12)] == 18  # 賽前 3 週最長一次
+    assert longs[date(2027, 4, 26)] == 21  # 賽前 3 週（5/1–5/2）跑一次 21 km
+    assert [longs[date(2027, 5, d)] for d in (3, 10, 17)] == [17, 13, 21]  # 維持、減量、比賽
 
 
 def test_weekly_flags_running_far_over_plan():
@@ -162,18 +163,20 @@ def test_suggestions_follow_half_marathon_plan():
     assert any("加速跑" in s for s in suggestions(_stats([r2], later), later))
 
 
-def test_taper_in_last_two_weeks():
-    ws = HALF - timedelta(days=HALF.weekday() + 14)  # 下週離半馬 1 週
-    r = Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 20000, 9000, 140.0)
-    p = plan(_stats([r], ws), ws)
-    assert p.long_run is None and p.km == 20 * 0.7 and "賽前減量" in p.note
+def test_may_maintain_then_taper_then_race_week():
+    race_monday = HALF - timedelta(days=HALF.weekday())
+    expected = {2: (27, 17, "維持跑量"), 1: (21, 13, "賽前減量"), 0: (27, 21, "比賽週")}
+    for left, (km, long_run, note) in expected.items():
+        ws = race_monday - timedelta(weeks=left + 1)  # 下週離半馬 left 週
+        p = plan(_stats(_week_runs(ws - timedelta(weeks=1), 21) + _week_runs(ws, 6, 6), ws), ws)
+        assert (p.km, p.long_run) == (km, long_run) and note in p.note
 
 
 def test_run_report_goal_long_run_and_no_speed_early():
     tempo = Run(datetime(2026, 12, 9, tzinfo=UTC), 9000, 3600, 150.0, label="TEMPO")
     text = run_report(tempo, *progress([tempo], date(2026, 12, 7)))
     assert "前 8 週不練速度" in text and "每 8–10 分鐘走 1 分鐘" in text
-    assert "🎯 完整、舒服、輕鬆地跑完半馬，並且越跑越快（半馬剩 21 週）" in text
+    assert "🎯 完整、舒服、輕鬆地跑完半馬，並且越跑越快（半馬剩 23 週）" in text
 
 
 def test_weekly_shows_easy_pace_vs_last_week():
@@ -278,7 +281,7 @@ def test_plan_parts_add_up_to_weekly_km():
         ]
         p = plan(_stats(runs, ws), ws)
         assert p.km == 2 * p.weekday + p.long_run
-        assert 4 <= p.weekday <= 6 and 8 <= p.long_run <= 18
+        assert 4 <= p.weekday <= 6 and 8 <= p.long_run <= 21
 
 
 def test_long_run_ignores_old_long_runs():
