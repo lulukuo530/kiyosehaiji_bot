@@ -234,9 +234,9 @@ def test_weekly_compares_form_with_previous_week():
     assert "平均配速 6:00/km（前週 6:00/km）" in text
 
 
-def _http_error(code):
+def _http_error(code, url=""):
     resp = requests.Response()
-    resp.status_code = code
+    resp.status_code, resp.url = code, url
     return requests.HTTPError(response=resp)
 
 
@@ -244,6 +244,7 @@ def test_reason_is_short_and_readable():
     assert reason(_http_error(429)) == "429 請求過多"
     assert reason(_http_error(503)) == "503 伺服器錯誤"
     assert reason(_http_error(400)) == "400"
+    assert reason(_http_error(504, "https://x/personal-api-key/token")) == "504 伺服器錯誤，登入時"
     assert reason(requests.Timeout()) == "逾時"
     assert reason(requests.ConnectionError()) == "連線失敗"
     assert reason(KeyError("GARMIN_API_KEY")) == "缺少 GARMIN_API_KEY"
@@ -258,13 +259,13 @@ def test_fetch_retries_then_succeeds_or_raises():
             raise _http_error(503)
         return "ok"
 
-    assert fetch_with_retry("Garmin", flaky, wait=0) == "ok" and len(calls) == 3
+    assert fetch_with_retry("Garmin", flaky, waits=(0, 0, 0)) == "ok" and len(calls) == 3
 
     def broken():
         raise _http_error(429)
 
     with pytest.raises(requests.HTTPError):
-        fetch_with_retry("Garmin", broken, wait=0)
+        fetch_with_retry("Garmin", broken, waits=(0, 0))
 
 
 def test_plan_parts_add_up_to_weekly_km():

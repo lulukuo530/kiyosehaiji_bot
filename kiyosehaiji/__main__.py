@@ -16,8 +16,7 @@ from kiyosehaiji import garmin, report, strava, telegram
 from kiyosehaiji.runs import TZ, merge, previous
 
 log = logging.getLogger(__name__)
-RETRIES = 2  # 讀取失敗後再試幾次
-RETRY_WAIT = 5  # 秒
+RETRY_WAITS = (10, 30, 60)  # 讀取失敗後每次重試前等幾秒；整點常遇到 Garmin 504，拉長到約 2 分鐘
 HTTP_REASONS = {401: "金鑰失效", 403: "沒有權限", 429: "請求過多"}
 
 
@@ -26,7 +25,8 @@ def reason(exc: Exception) -> str:
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
         code = exc.response.status_code
         text = HTTP_REASONS.get(code, "伺服器錯誤" if code >= 500 else "")
-        return f"{code} {text}".strip()
+        step = "，登入時" if "token" in (exc.response.url or "") else ""
+        return f"{code} {text}".strip() + step
     if isinstance(exc, requests.Timeout):
         return "逾時"
     if isinstance(exc, requests.ConnectionError):
@@ -36,13 +36,13 @@ def reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def fetch_with_retry(name, fetch, wait=RETRY_WAIT):
-    """失敗就等 wait 秒再試，最多 RETRIES 次；全部失敗則丟出最後一次的例外。"""
-    for attempt in range(RETRIES + 1):
+def fetch_with_retry(name, fetch, waits=RETRY_WAITS):
+    """失敗就依 waits 等一段時間再試；全部失敗則丟出最後一次的例外。"""
+    for wait in (*waits, None):
         try:
             return fetch()
         except Exception as exc:
-            if attempt == RETRIES or isinstance(exc, KeyError):
+            if wait is None or isinstance(exc, KeyError):
                 raise
             log.warning("%s 讀取失敗（%s），%d 秒後重試", name, reason(exc), wait)
             clock.sleep(wait)
