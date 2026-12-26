@@ -8,6 +8,10 @@ from kiyosehaiji.runs import HARD_FROM_ZONE, TZ, Run, Totals, totals
 
 PLAN_START = date(2026, 12, 7)  # 備戰第 1 週的週一；每 4 週一次降量週
 TENK = date(2027, 4, 10)  # 10k 比賽
+RACES = {  # 半馬之前的比賽日 → 距離（km）；比賽當那週的長跑，輕鬆跑完
+    date(2027, 1, 3): 10.5,  # 新年 10.5k（限時 2:30），降量週
+    TENK: 10,
+}
 HALF = date(2027, 5, 22)  # 半馬：星光馬拉松 21k（週六晚上）
 GOAL = "完整、舒服、輕鬆地跑完半馬，並且越跑越快"
 LONG_RUN_GOAL = 21  # km；賽前 3 週（5 月初）跑到一次 21 km，確認自己跑得完
@@ -190,6 +194,13 @@ def weekday_km(long_run: float) -> int:
     return 4 if long_run < 12 else 5 if long_run < 15 else 6
 
 
+def _race_in(monday: date) -> tuple[date, float] | None:
+    """monday 那週有比賽就回傳 (日期, 距離)。"""
+    return next(
+        ((d, km) for d, km in RACES.items() if monday <= d < monday + timedelta(days=7)), None
+    )
+
+
 def _special(monday: date) -> str | None:
     name = SPECIAL_WEEKS.get(monday)
     return name and f"「{name}」特別週（{monday:%m/%d}–{monday + timedelta(days=6):%m/%d}）"
@@ -206,11 +217,12 @@ def plan(w: Week, week_start: date) -> Plan:
     special = nxt in SPECIAL_WEEKS
     if not (p.km and p.long_run and p.weekday) or p.km >= STAMP_PLAN:
         return p
-    if not special and w.cur.km < STAMP_FLOOR_FROM and STAMP_PLAN - p.km > STAMP_GAP:
+    close = STAMP_PLAN - p.km <= STAMP_GAP and not _race_in(week_start)  # 剛比完賽不補
+    if not special and w.cur.km < STAMP_FLOOR_FROM and not close:
         return p
-    weekday = p.weekday + math.ceil((STAMP_PLAN - p.km) / 2)
+    weekday = p.weekday + math.ceil(STAMP_PLAN - p.km) / 2  # 補到剛好，平日可到 0.5 km
     why = f"「{SPECIAL_WEEKS[nxt]}」特別週" if special else "錶面縣印"
-    note = f"{p.note}；平日加到 {weekday} km，{why}要跑滿 {STAMP_KM} km"
+    note = f"{p.note}；平日加到 {weekday:g} km，{why}要跑滿 {STAMP_KM} km"
     return replace(p, km=2 * weekday + p.long_run, weekday=weekday, note=note)
 
 
@@ -232,14 +244,24 @@ def _base_plan(w: Week, week_start: date) -> Plan:
         ratio, weekday, note = (0.6, 4, "賽前減量") if left == 1 else (0.8, 5, "維持跑量")
         long_run = round(min(LONG_RUN_GOAL * ratio, w.recent_long))
         return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
-    if nxt <= TENK < nxt + timedelta(days=7):
-        weekday = weekday_km(w.recent_long)
-        return Plan(2 * weekday + 10, 10, "10k 比賽週，比賽就是這週的長跑", cutback, weekday)
+    if race := _race_in(nxt):
+        day, km = race
+        weekday = 3 if cutback else weekday_km(w.recent_long)
+        note = f"{day:%m/%d} {km:g}k 比賽週，比賽就是這週的長跑"
+        return Plan(2 * weekday + km, km, note, cutback, weekday)
+    if (race := _race_in(week_start)) and w.recent_long <= race[1] + 1:
+        long_run = max(round(race[1]), LONG_RUN_MIN)  # 比賽是近期最長：下週長跑先不加
+        weekday = weekday_km(long_run)
+        note = "比賽後一週，長跑維持比賽距離"
+        return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
     if cutback:
         long_run = round(w.recent_long * CUTBACK)
         weekday = 4 if long_run >= LONG_RUN_MIN else 3
         return Plan(2 * weekday + long_run, long_run, "降量週，長跑退回約七成", cutback, weekday)
-    long_run = round(min(max(w.recent_long + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
+    # 比賽後一週長跑已維持比賽距離，再下週從那週接著加，不再算上比賽
+    after_race = _race_in(week_start - timedelta(days=7))
+    ref = w.cur.longest_km if after_race and w.cur.longest_km else w.recent_long
+    long_run = round(min(max(ref + 1, LONG_RUN_MIN), LONG_RUN_GOAL))
     weekday = weekday_km(long_run)
     note = f"長跑到 {LONG_RUN_GOAL} km" if long_run == LONG_RUN_GOAL else "長跑比近 2 週最長多 1 km"
     return Plan(2 * weekday + long_run, long_run, note, cutback, weekday)
@@ -262,8 +284,8 @@ def suggestions(w: Week, week_start: date) -> list[str]:
     if p.long_run and p.weekday:
         out = [
             (
-                f"跑量約 {p.km:.0f} km：平日 2 × {p.weekday:.0f} km 輕鬆跑"
-                f" + 長跑 {p.long_run:.0f} km（{p.note}），間隔至少一天"
+                f"跑量約 {p.km:g} km：平日 2 × {p.weekday:g} km 輕鬆跑"
+                f" + 長跑 {p.long_run:g} km（{p.note}），間隔至少一天"
             ),
             f"長跑每 8–10 分鐘走 1 分鐘（最終長跑目標 {LONG_RUN_GOAL} km，每週加 1 km）",
         ]

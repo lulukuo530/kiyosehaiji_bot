@@ -88,7 +88,7 @@ def test_run_report_shows_gct_oscillation_power_vo2max():
 
 
 def test_suggestions_cutback_week_every_fourth_plan_week():
-    ws = PLAN_START + timedelta(days=14)  # 第 3 週結束 -> 下週是第 4 週，降量
+    ws = PLAN_START + timedelta(weeks=6)  # 第 7 週結束 -> 下週是第 8 週，降量（第 4 週是比賽週）
     r = Run(datetime.combine(ws, datetime.min.time(), tzinfo=UTC), 10000, 3000, 140.0)
     assert any("降量週" in s for s in suggestions(_stats([r], ws), ws))
 
@@ -119,8 +119,8 @@ def test_plan_long_run_plus_one_and_weekday_grows_with_it():
 
 
 def test_after_cutback_long_run_resumes_from_before_cutback():
-    w3 = PLAN_START + timedelta(weeks=2)  # 第 3 週：長跑 9
-    w4 = w3 + timedelta(weeks=1)  # 第 4 週降量：長跑 6
+    w3 = PLAN_START + timedelta(weeks=6)  # 第 7 週：長跑 9
+    w4 = w3 + timedelta(weeks=1)  # 第 8 週降量：長跑 6
     runs = _week_runs(w3, 4, 4, 9) + _week_runs(w4, 3, 3, 6)
     cut = plan(_stats(runs[:3], w3), w3)
     assert cut.cutback and (cut.long_run, cut.weekday) == (6, 3)
@@ -165,7 +165,7 @@ def test_suggestions_follow_half_marathon_plan():
 
 def test_may_maintain_then_taper_then_race_week():
     race_monday = HALF - timedelta(days=HALF.weekday())
-    expected = {2: (27, 17, "維持跑量"), 1: (23, 13, "賽前減量"), 0: (27, 21, "比賽週")}
+    expected = {2: (27, 17, "維持跑量"), 1: (22, 13, "賽前減量"), 0: (27, 21, "比賽週")}
     for left, (km, long_run, note) in expected.items():
         ws = race_monday - timedelta(weeks=left + 1)  # 下週離半馬 left 週
         p = plan(_stats(_week_runs(ws - timedelta(weeks=1), 21) + _week_runs(ws, 6, 6), ws), ws)
@@ -322,3 +322,19 @@ def test_stamp_lines_in_reports():
     normal = weekly(_week_runs(date(2027, 1, 4), 5, 5), date(2027, 1, 4), date(2027, 1, 10), [])
     assert "錶面縣印：10.0 / 21.7 km，本週是「未」" in normal
     assert "錶面縣印" not in weekly([run(km=5)], LAST, TODAY, [])
+
+
+def test_new_year_race_is_long_run_then_long_run_holds():
+    ws = date(2026, 12, 21)  # 下週是 1/3 10.5k 的降量週
+    runs = _week_runs(ws - timedelta(weeks=1), 3, 4, 7) + _week_runs(ws, 5, 3, 8)
+    p = plan(_stats(runs, ws), ws)
+    assert (p.km, p.long_run, p.weekday) == (16.5, 10.5, 3) and "10.5k 比賽週" in p.note
+    out = " ".join(suggestions(_stats(runs, ws), ws))
+    assert "跑量約 16.5 km：平日 2 × 3 km 輕鬆跑 + 長跑 10.5 km" in out
+    race_week = date(2026, 12, 28)
+    runs += _week_runs(race_week, 3, 3, 0) + _week_runs(race_week + timedelta(days=6), 10.5)
+    after = plan(_stats(runs, race_week), race_week)  # 比賽後一週：不補到 22、長跑不加
+    assert (after.km, after.long_run) == (18, 10) and "比賽後一週" in after.note
+    nxt = race_week + timedelta(weeks=1)
+    runs += _week_runs(nxt, 4, 4, 10)
+    assert plan(_stats(runs, nxt), nxt).long_run == 11  # 從比賽後那週接著加，不重算比賽
