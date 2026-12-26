@@ -165,7 +165,7 @@ def test_suggestions_follow_half_marathon_plan():
 
 def test_may_maintain_then_taper_then_race_week():
     race_monday = HALF - timedelta(days=HALF.weekday())
-    expected = {2: (27, 17, "維持跑量"), 1: (21, 13, "賽前減量"), 0: (27, 21, "比賽週")}
+    expected = {2: (27, 17, "維持跑量"), 1: (23, 13, "賽前減量"), 0: (27, 21, "比賽週")}
     for left, (km, long_run, note) in expected.items():
         ws = race_monday - timedelta(weeks=left + 1)  # 下週離半馬 left 週
         p = plan(_stats(_week_runs(ws - timedelta(weeks=1), 21) + _week_runs(ws, 6, 6), ws), ws)
@@ -292,3 +292,33 @@ def test_long_run_ignores_old_long_runs():
     )
     p = plan(_stats(old + recent, PLAN_START), PLAN_START)
     assert (p.km, p.long_run, p.weekday) == (16, 8, 4)
+
+
+def test_special_week_plan_reaches_stamp_distance():
+    ws = date(2027, 6, 21)  # 下週是「富士」特別週
+    p = plan(_stats(_week_runs(ws, 4, 4, 8), ws), ws)
+    assert p.km >= 21.7 and p.long_run == 9 and "「富士」特別週" in p.note
+    out = " ".join(suggestions(_stats(_week_runs(ws, 4, 4, 8), ws), ws))
+    assert "下週是「富士」特別週（06/28–07/04）：跑滿 21.7 km 蓋特別印" in out
+
+
+def test_cutback_keeps_stamp_distance_once_volume_is_high():
+    ws = PLAN_START + timedelta(weeks=10)  # 下週是第 12 週降量週
+    runs = _week_runs(ws - timedelta(weeks=1), 6, 6, 13) + _week_runs(ws, 6, 6, 14)
+    p = plan(_stats(runs, ws), ws)
+    assert p.cutback and p.long_run == 10 and p.km >= 21.7
+    low = _week_runs(ws - timedelta(weeks=1), 4, 4, 8) + _week_runs(ws, 4, 4, 9)
+    assert plan(_stats(low, ws), ws).km < 21.7  # 跑量還低時不硬拉
+
+
+def test_stamp_lines_in_reports():
+    ws = date(2027, 3, 29)  # 「櫻」特別週
+    runs = _week_runs(ws, 6, 6)
+    p = plan(_stats(runs, ws - timedelta(days=7)), ws - timedelta(days=7))
+    text = run_report(runs[1], totals(runs), p)
+    assert "🎌 「櫻」特別週（03/29–04/04）：12.0 / 21.7 km，還差 9.7 km" in text
+    week = weekly(runs + _week_runs(ws, 0, 0, 0, 10), ws, ws + timedelta(days=6), [])
+    assert "「櫻」特別週（03/29–04/04）：22.0 / 21.7 km，特別印到手 ✅" in week
+    normal = weekly(_week_runs(date(2027, 1, 4), 5, 5), date(2027, 1, 4), date(2027, 1, 10), [])
+    assert "錶面縣印：10.0 / 21.7 km，本週是「未」" in normal
+    assert "錶面縣印" not in weekly([run(km=5)], LAST, TODAY, [])

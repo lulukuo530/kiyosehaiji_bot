@@ -1,6 +1,7 @@
 """訊息內容：單次跑步分析、週日總結與下週建議（條列式）。"""
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from kiyosehaiji.runs import HARD_FROM_ZONE, TZ, Run, Totals, totals
@@ -22,6 +23,18 @@ STRIDE_DROP = 0.15  # 步頻上升但步幅縮超過此比例時提醒
 LOAD_MAX = 1.3  # 本週負荷 / 前 4 週平均
 SHOE_LIMIT = 700  # km；達 80% 才提醒
 SHOE_ALERT = 0.8
+STAMP_KM = 21.7  # IRODORI 錶面：一週跑滿 21.7 km 蓋一縣（手錶存檔的跑步才算，走路不算）
+STAMP_START = date(2027, 1, 1)  # 錶面集印從 2027 年開始
+STAMP_PLAN = 22  # 特別週、降量週的跑量下限（比 21.7 多一點緩衝）
+STAMP_FLOOR_FROM = 24  # 上週跑到這麼多，降量週／賽前減量週仍維持 STAMP_PLAN，不漏縣印
+STAMP_GAP = 3  # 目標只差這麼多（約 15%）就到 STAMP_PLAN 時，直接補到 STAMP_PLAN
+SPECIAL_WEEKS = {  # 週一 → 季節特別印；跑滿可蓋特別印並補回最早漏掉的一縣
+    date(2027, 3, 29): "櫻",
+    date(2027, 6, 28): "富士",
+    date(2027, 9, 13): "月見",
+    date(2027, 11, 8): "紅葉",
+    date(2027, 12, 20): "聖夜",
+}
 LABELS = {
     "RECOVERY": "恢復",
     "AEROBIC_BASE": "有氧基礎",
@@ -177,8 +190,32 @@ def weekday_km(long_run: float) -> int:
     return 4 if long_run < 12 else 5 if long_run < 15 else 6
 
 
+def _special(monday: date) -> str | None:
+    name = SPECIAL_WEEKS.get(monday)
+    return name and f"「{name}」特別週（{monday:%m/%d}–{monday + timedelta(days=6):%m/%d}）"
+
+
 def plan(w: Week, week_start: date) -> Plan:
     """week_start 是 w 那週的週一；回傳「下一週」的目標。
+
+    特別週、上週已跑到 STAMP_FLOOR_FROM 的降量／減量週、或只差 STAMP_GAP 的週，
+    平日加長讓週量至少 STAMP_PLAN，錶面縣印不漏蓋；長跑距離不變。
+    """
+    p = _base_plan(w, week_start)
+    nxt = week_start + timedelta(days=7)
+    special = nxt in SPECIAL_WEEKS
+    if not (p.km and p.long_run and p.weekday) or p.km >= STAMP_PLAN:
+        return p
+    if not special and w.cur.km < STAMP_FLOOR_FROM and STAMP_PLAN - p.km > STAMP_GAP:
+        return p
+    weekday = p.weekday + math.ceil((STAMP_PLAN - p.km) / 2)
+    why = f"「{SPECIAL_WEEKS[nxt]}」特別週" if special else "錶面縣印"
+    note = f"{p.note}；平日加到 {weekday} km，{why}要跑滿 {STAMP_KM} km"
+    return replace(p, km=2 * weekday + p.long_run, weekday=weekday, note=note)
+
+
+def _base_plan(w: Week, week_start: date) -> Plan:
+    """week_start 是 w 那週的週一；回傳「下一週」的訓練目標（不含錶面縣印的調整）。
 
     長跑 = 近 2 週最長 + 1 km（至少 LONG_RUN_MIN、最多 LONG_RUN_GOAL），降量週之後
     從降量前的距離接著加；平日 2 次依長跑距離決定；週量 = 2 × 平日 + 長跑。
@@ -211,10 +248,17 @@ def plan(w: Week, week_start: date) -> Plan:
 def suggestions(w: Week, week_start: date) -> list[str]:
     """week_start 是剛結束那週的週一；回傳下週建議。"""
     cur = w.cur
-    if not cur.count:
-        return [f"先恢復節奏：{RUNS_TARGET} 次輕鬆跑，每次 30–40 分鐘，心率 ≤{EASY_HR_TARGET}"]
-    p = plan(w, week_start)
     nxt = week_start + timedelta(days=7)
+    stamp = [
+        f"下週是{special}：跑滿 {STAMP_KM} km 蓋特別印，還能補回最早漏掉的一縣"
+        for special in [_special(nxt)]
+        if special
+    ]
+    if not cur.count:
+        return [
+            f"先恢復節奏：{RUNS_TARGET} 次輕鬆跑，每次 30–40 分鐘，心率 ≤{EASY_HR_TARGET}"
+        ] + stamp
+    p = plan(w, week_start)
     if p.long_run and p.weekday:
         out = [
             (
@@ -225,6 +269,7 @@ def suggestions(w: Week, week_start: date) -> list[str]:
         ]
     else:
         out = [f"跑量約 {p.km:.0f} km（{p.note}），{RUNS_TARGET} 次、間隔至少一天"]
+    out += stamp
     if _weeks_to_half(nxt) == 3:
         out.append("這週的長跑是賽前最長的一次，之後開始減量")
     too_hard = cur.hard_share is not None and cur.hard_share > HARD_SHARE_GOAL
@@ -300,6 +345,8 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
             lines.append(f"• 訓練負荷：{cur.load:.0f}{ratio}{warn}")
         if cur.cadence:
             lines.append("• 跑姿：" + "｜".join(_week_form(cur, w.prev)))
+    if week_start + timedelta(days=6) >= STAMP_START:
+        lines.append("• " + _stamp_line(cur.km, week_start))
     lines += ["", f"🎯 下週建議（目標：{GOAL}）"] + [f"• {s}" for s in suggestions(w, week_start)]
     lines += [
         f"👟 {name} 已 {km:.0f} km（上限 {SHOE_LIMIT} km）"
@@ -309,6 +356,16 @@ def weekly(runs: list[Run], week_start: date, today: date, shoes: list[tuple[str
     if countdown := _countdown(today):
         lines += ["", countdown]
     return "\n".join(lines)
+
+
+def _stamp_line(km: float, monday: date) -> str:
+    special = _special(monday)
+    head = f"{special}：" if special else "錶面縣印："
+    if km >= STAMP_KM:
+        return head + f"{km:.1f} / {STAMP_KM} km，{'特別印' if special else '本週縣印'}到手 ✅"
+    if special:
+        return head + f"{km:.1f} / {STAMP_KM} km，沒跑滿，這枚特別印錯過了"
+    return head + f"{km:.1f} / {STAMP_KM} km，本週是「未」，之後跑滿特別週可以補回"
 
 
 def run_report(run: Run, week_to_date: Totals, p: Plan, prev: Run | None = None) -> str:
@@ -350,6 +407,11 @@ def run_report(run: Run, week_to_date: Totals, p: Plan, prev: Run | None = None)
     if extra:
         lines.append("• " + "｜".join(extra))
     lines += _progress_lines(week_to_date, p)
+    monday = local.date() - timedelta(days=local.weekday())
+    if special := _special(monday):
+        left = STAMP_KM - week_to_date.km
+        status = "跑滿了，特別印到手 ✅" if left <= 0 else f"還差 {left:.1f} km 就能蓋特別印"
+        lines.append(f"• 🎌 {special}：{week_to_date.km:.1f} / {STAMP_KM} km，{status}")
     if prev:
         lines += _compare(run, prev)
 
