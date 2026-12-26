@@ -107,7 +107,7 @@ def run_messages(now: datetime, hours: int, only: str | None = None) -> list[str
 def modes(args: list[str], now: datetime) -> tuple[bool, bool]:
     """回傳 (要不要做 run, 要不要做 weekly)。"""
     if "auto" in args:
-        return True, now.weekday() == 6 and now.hour >= 22
+        return True, now.weekday() == 6 and now.hour >= 21  # 排程 21:56，避開整點
     return "run" in args, "run" not in args
 
 

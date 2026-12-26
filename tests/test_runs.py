@@ -195,9 +195,9 @@ def test_weekly_shows_easy_pace_vs_last_week():
 
 def test_auto_adds_weekly_only_on_sunday_night():
     sun_night, sun_morning, wed_night = (
-        datetime(2026, 12, 6, 22, tzinfo=UTC),
-        datetime(2026, 12, 6, 10, tzinfo=UTC),
-        datetime(2026, 12, 2, 22, tzinfo=UTC),
+        datetime(2026, 12, 6, 21, 56, tzinfo=UTC),
+        datetime(2026, 12, 6, 9, 56, tzinfo=UTC),
+        datetime(2026, 12, 2, 21, 56, tzinfo=UTC),
     )
     assert modes(["auto"], sun_night) == (True, True)
     assert modes(["auto"], sun_morning) == (True, False)
